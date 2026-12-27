@@ -463,9 +463,8 @@ pub fn processes() -> Vec<(u32, String)> {
             })
             .collect();
     }
-    let output = Command::new("/bin/ps")
-        .args(["-axwwo", "pid=,command="])
-        .output();
+    // and not ps, which is setuid, so no sandbox on macos lets it run
+    let output = Command::new("/usr/bin/pgrep").args(["-fl", "."]).output();
     let lines = String::from_utf8_lossy(&output.unwrap().stdout).into_owned();
     let lines = lines.lines().filter_map(|line| line.trim().split_once(' '));
     lines
