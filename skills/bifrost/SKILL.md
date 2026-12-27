@@ -24,8 +24,8 @@ can keep listening on localhost. The address stops working when its time is over
 3. Fetch the address yourself before you hand it over, a page and one of its assets. A 404 means
    that this machine is not among those the flags let in, which is likely with `--only`. Then
    `bifrost ls` shows whether the bridge is open, and `bifrost doctor` whether it works.
-4. Give the person the address, until when it works, and the password if there is one. The
-   password is shown only once.
+4. Give the person the address and until when it works. With `--password`, give them the
+   `no typing` link, which leads straight in, and the password. Both are shown only once.
 
 ## Who may see it
 
@@ -39,11 +39,13 @@ whoever gets the link is in.
 | `--only 203.0.113.0/24` | that address or range, can be repeated |
 | `--password` | whoever has the password, asked for on top of the rules above |
 
-The first three add up. Everybody else gets the 404 of a name that doesn't exist.
+The first three add up. Whoever they keep out gets the 404 of a name that doesn't exist.
 
 - For the person you work for, use `--tailscale` when their device is on the tailnet.
-- For somebody else, use `--password`. It takes the `Authorization` header, so it breaks a page
-  that sends its own, like a Bearer token.
+- For somebody else, use `--password`. Visitors type it on a page of bifrost's, or open the
+  `no typing` link. Add a path to that link to lead to a certain page:
+  `https://docs.example.com/.bifrost/PASSWORD/report.html`. It holds the password, so give it only
+  to people who may have it. Scripts use `curl -u bifrost:PASSWORD`.
 - Leave everything out only for what may be public, or for a webhook whose sender you can't name.
 - Never open a database, an admin page, a debugger or a file listing of a home folder to everyone.
 
