@@ -101,6 +101,8 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ] ++ lib.optional tailscale.enable "tailscaled.service";
       after = [ "network-online.target" ] ++ lib.optional tailscale.enable "tailscaled.service";
+      # the address may come minutes late, and the keeper is to be there once it does
+      unitConfig.StartLimitIntervalSec = 0;
 
       serviceConfig = {
         # the tailnet address exists only once tailscaled has brought its interface up, seconds
@@ -114,7 +116,7 @@ in
             "--zone"
             cfg.zone
             "--listen"
-            "${cfg.address}:${toString cfg.port}"
+            "${if lib.hasInfix ":" cfg.address then "[${cfg.address}]" else cfg.address}:${toString cfg.port}"
             "--proxy-port"
             (toString cfg.proxyPort)
             "--max"
