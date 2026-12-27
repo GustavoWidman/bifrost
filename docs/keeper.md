@@ -94,6 +94,10 @@ if your tailnet has a dns server of its own that already sends `*.preview.exampl
 
 opening a port again with other flags changes who gets in, and with none it leaves that alone. a new rule or a new password counts from the next request on. a websocket that's already open stays open, so close the bridge and open it again if somebody has to go right away.
 
+the password is asked for by the keeper. its upstreamer sends it every request to such a bridge first, over loopback, with [forward auth](https://github.com/GustavoWidman/upstreamer/blob/main/docs/config.md#forward-auth). if there's no answer, nobody gets in.
+
+bridges with a password keep `/.bifrost` for the login. your service never sees a request for that path or anything below it.
+
 ## who may open bridges
 
 the keeper asks tailscale on its own machine who is behind each connection, and compares the answer with `--allow`. an entry is a tag (`tag:fleet`) or a login (`you@example.com`). a machine with a tag has no login, so it's let in by its tag or not at all.
@@ -109,6 +113,8 @@ a web page can't use your browser to open a bridge. the keeper takes nothing but
 | `/var/lib/bifrostd/bridges.json` | the bridges, with password hashes and never a password |
 | `/run/bifrostd/upstreamer.json` | the config it renders for its upstreamer |
 | `/run/bifrostd/access.log` | the requests, cut at 16 MiB. `bifrost logs` reads it |
+
+a link with the password in its path ends up in that log, and in the one of the proxy in front if it keeps one. `bifrost logs` leaves those lines out.
 
 if `bridges.json` can't be read, the keeper refuses to start and leaves the file as it is.
 
