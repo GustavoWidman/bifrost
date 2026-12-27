@@ -121,7 +121,8 @@ fn a_password_is_asked_for_and_never_dropped() {
     };
     assert_eq!(world.get(&host).status, 401);
     assert_eq!(login("wrong"), 401);
-    assert_eq!(login(&password), 200);
+    // a page of a development server is as many files
+    assert!((0..300).all(|_| login(&password) == 200));
 
     let again = world.bifrost(&["open", &port]);
     assert_eq!(again.host(), host);
