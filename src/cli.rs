@@ -1,7 +1,7 @@
 //! The `bifrost` command.
 
 use std::io::{self, Write};
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -126,9 +126,9 @@ struct Serve {
     /// The tailnet address and port to serve the api on
     #[arg(long, value_name = "ADDRESS")]
     listen: SocketAddr,
-    /// The address and port the bridges' proxy listens on
-    #[arg(long, value_name = "ADDRESS", default_value = "127.0.0.1:45734")]
-    proxy: SocketAddr,
+    /// The port of 127.0.0.1 where the proxy in front hands over the requests for bridges
+    #[arg(long, value_name = "PORT", default_value_t = 45734)]
+    proxy_port: u16,
     /// A tag or a user whose machines are let in, like tag:fleet; repeat it for several
     #[arg(long, value_name = "TAG|USER", required = true)]
     allow: Vec<Allow>,
@@ -457,7 +457,8 @@ fn serve(told: Serve) -> Result<(), String> {
             tailnet: told.tailnet_zone,
         },
         listen: told.listen,
-        proxy: told.proxy,
+        // whoever reaches it says in X-Real-IP who the visitor is, so nothing past this machine may
+        proxy: SocketAddr::from((Ipv4Addr::LOCALHOST, told.proxy_port)),
         limit: told.max,
         state: told.state,
         runtime: told.runtime,

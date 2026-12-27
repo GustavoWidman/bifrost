@@ -113,7 +113,7 @@ impl World {
         command
             .args(["serve", "--zone", ZONE, "--allow", "tag:fleet"])
             .args(["--listen", &self.api.to_string()])
-            .args(["--proxy", &self.proxy.to_string()])
+            .args(["--proxy-port", &self.proxy.port().to_string()])
             .arg("--state")
             .arg(self.path("state"))
             .arg("--runtime")
