@@ -115,8 +115,8 @@ in
             cfg.zone
             "--listen"
             "${cfg.address}:${toString cfg.port}"
-            "--proxy"
-            "127.0.0.1:${toString cfg.proxyPort}"
+            "--proxy-port"
+            (toString cfg.proxyPort)
             "--max"
             cfg.maxLease
             "--state"
