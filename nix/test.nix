@@ -139,6 +139,11 @@ in
     };
 
   testScript = ''
+    from datetime import timedelta
+
+    # the brackets keep the pattern from finding the shell that runs it
+    RELAYS = "pgrep -f '[b]ifrost relay'"
+
     def status(name, *options):
         return visitor.succeed(
             f"curl -ks -o /dev/null -w '%{{http_code}}' {' '.join(options)} https://{name}.${zone}/"
@@ -168,7 +173,7 @@ in
     with subtest("a restarted keeper still has its bridges"):
         gate.systemctl("restart bifrostd.service")
         gate.wait_for_open_port(45733, "${gate}")
-        visitor.wait_until_succeeds("curl -ksf https://plantao.${zone}/", timeout=30)
+        visitor.wait_until_succeeds("curl -ksf https://plantao.${zone}/", timeout=timedelta(seconds=30))
 
     with subtest("a password is asked for"):
         said = laptop.succeed("bifrost open 4317 --name docs --password 2>&1 >/dev/null")
@@ -184,15 +189,16 @@ in
         assert visitor.succeed(answer.format("docs")) == visitor.succeed(answer.format("nothing"))
 
     with subtest("closed is closed"):
+        laptop.succeed(RELAYS)
         laptop.succeed("bifrost close plantao docs")
         assert status("plantao") == "404"
         assert status("docs") == "404"
-        laptop.wait_until_fails("pgrep -f 'bifrost relay'", timeout=15)
+        laptop.wait_until_fails(RELAYS, timeout=timedelta(seconds=15))
 
     with subtest("a lease runs out by itself"):
         laptop.succeed("bifrost open 4317 --name plantao --for 3s")
         visitor.wait_until_succeeds(
-            "test $(curl -ks -o /dev/null -w '%{http_code}' https://plantao.${zone}/) = 404", timeout=30
+            "test $(curl -ks -o /dev/null -w '%{http_code}' https://plantao.${zone}/) = 404", timeout=timedelta(seconds=30)
         )
   '';
 }
