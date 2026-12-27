@@ -522,6 +522,26 @@ fn the_keeper_ends_with_its_proxy_and_shares_no_address_with_another() {
 }
 
 #[test]
+fn a_keeper_whose_proxy_takes_no_changes_ends() {
+    let mut world = World::start();
+    let (service, other) = (Service::start(), Service::start());
+    let kept = world.open(service.port, &[]);
+    std::fs::remove_file(world.path("run/reload")).unwrap();
+    let failed = world.bifrost(&["open", &other.port.to_string()]);
+    assert!(
+        !failed.ok && failed.err.contains("did not take the change"),
+        "{}",
+        failed.err
+    );
+    assert!(!world.keeper_ends());
+
+    world.start_keeper();
+    assert_eq!(world.bridges().len(), 1);
+    assert_eq!(world.get(&kept).status, 200);
+    assert!(world.bifrost(&["open", &other.port.to_string()]).ok);
+}
+
+#[test]
 fn a_change_the_proxy_refuses_is_undone() {
     let dir = tempfile::tempdir().unwrap();
     let (program, broken) = (dir.path().join("upstreamer"), dir.path().join("broken"));

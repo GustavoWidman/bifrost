@@ -37,6 +37,9 @@ const LOG_PACE: Duration = Duration::from_millis(250);
 /// The most of the access log that is read at once.
 const LOG_CHUNK: u64 = 256 << 10;
 
+/// How long a keeper that has to end leaves for the answer to the change that found out.
+const LAST_WORDS: Duration = Duration::from_millis(200);
+
 /// What `bifrost serve` is told.
 #[derive(Debug)]
 pub struct Options {
@@ -50,8 +53,8 @@ pub struct Options {
     pub gate: Gate,
 }
 
-/// Serves until SIGTERM or SIGINT. It ends with an error when the proxy does, and leaves no proxy
-/// behind.
+/// Serves until SIGTERM or SIGINT. It ends with an error when the proxy does or takes no more
+/// changes, and leaves no proxy behind.
 pub async fn serve(options: Options) -> Result<(), String> {
     let on_signal = |kind| signal(kind).map_err(|error| format!("cannot take signals: {error}"));
     let mut terminate = on_signal(SignalKind::terminate())?;
@@ -99,7 +102,7 @@ pub async fn serve(options: Options) -> Result<(), String> {
     tokio::spawn(Arc::clone(&keeper).tend());
     tokio::spawn(Arc::clone(&keeper).trim());
     let app = App {
-        keeper,
+        keeper: Arc::clone(&keeper),
         gate: Arc::new(options.gate),
     };
     let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
@@ -111,6 +114,10 @@ pub async fn serve(options: Options) -> Result<(), String> {
             Ok(status) => format!("the proxy stopped: {status}"),
             Err(error) => format!("the proxy is lost: {error}"),
         }),
+        () = async {
+            keeper.lost().await;
+            sleep(LAST_WORDS).await;
+        } => Err("the proxy takes no more changes".to_owned()),
         () = &mut stopped => Ok(()),
     };
     eprintln!("bifrost: stopping");

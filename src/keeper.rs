@@ -63,6 +63,8 @@ pub struct Keeper {
     state: Mutex<State>,
     /// Wakes the timer when a lease may end sooner than it knew.
     changed: Notify,
+    /// Says that the proxy takes no more changes.
+    lost: Notify,
 }
 
 struct State {
@@ -72,8 +74,6 @@ struct State {
     config: String,
     /// The time that config is right for: relays that went silent since are not in it.
     rendered: Timestamp,
-    /// Whether it surely serves it still.
-    settled: bool,
 }
 
 impl Keeper {
@@ -97,9 +97,9 @@ impl Keeper {
                 heard,
                 config,
                 rendered: now,
-                settled: true,
             }),
             changed: Notify::new(),
+            lost: Notify::new(),
         })
     }
 
@@ -196,6 +196,12 @@ impl Keeper {
             .collect()
     }
 
+    /// Waits until nobody knows what the proxy serves. Only a new one is sure to serve the bridges
+    /// there are.
+    pub async fn lost(&self) {
+        self.lost.notified().await;
+    }
+
     /// Whether `name` is an open bridge.
     pub async fn holds(&self, name: &Name) -> bool {
         let state = self.state.lock().await;
@@ -287,17 +293,18 @@ impl Keeper {
             if moved {
                 write_ledger(path, &next.ledger)?;
             }
-            if config != state.config || !state.settled {
+            if config != state.config {
                 write(&upstreamer.config, config.as_bytes(), false)?;
                 upstreamer.reload().await.map_err(|failure| {
-                    let (reason, settled) = match failure {
-                        Reload::Refused(reason) => (reason, state.settled),
-                        Reload::Unsure(reason) => (reason, false),
+                    let reason = match failure {
+                        Reload::Refused(reason) => reason,
+                        Reload::Unsure(reason) => {
+                            self.lost.notify_one();
+                            reason
+                        }
                     };
-                    state.settled = settled;
                     format!("the proxy did not take the change: {reason}")
                 })?;
-                state.settled = true;
             }
             Ok(())
         };
