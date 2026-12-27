@@ -14,7 +14,9 @@ bifrost serve \
   --allow you@example.com
 ```
 
-`--listen` is the server's tailnet address. the keeper stays in the foreground, so give it to systemd or whatever keeps your services up. it stops when its upstreamer stops, and expects to be started again.
+`--listen` is the server's tailnet address. the keeper stays in the foreground, so give it to systemd or whatever keeps your services up. it stops when its upstreamer stops or takes no more changes, and expects to be started again.
+
+restart the keeper after you replace the upstreamer binary. a mac has one more rule: a keeper that was killed by force leaves its upstreamer behind, and the next one won't start until you stop that too.
 
 on the other machines, `~/.config/bifrost/config.toml` or `/etc/bifrost/config.toml` says where the keeper is:
 
@@ -34,7 +36,7 @@ bifrost doesn't do certificates. a proxy you already run holds port 443, termina
 the proxy has to do three things:
 
 - keep the `Host` header.
-- put the visitor's address in `X-Real-IP`, and replace one that a visitor sent. the access rules, the rate limits and `bifrost logs` go by it. if a visitor can choose that header, they can choose who they are.
+- put the visitor's address in `X-Real-IP`, and replace one that a visitor sent. the access rules, the rate limits and `bifrost logs` go by it. if a visitor can choose that header, they can choose who they are. for the same reason the keeper takes requests from its own machine alone, so this proxy has to run next to it, and any program on that machine can get past the rules.
 - pass websockets through.
 
 upstreamer does all three without being told. in nginx it looks like this:
