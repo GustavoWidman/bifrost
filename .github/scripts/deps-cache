@@ -16,6 +16,11 @@ case "${1:-}" in
     nix copy --no-check-sigs --from "file://$cache" "${2:?missing store path}"
     ;;
   export)
+    # a package that came whole out of the cache was never built from it
+    if ! nix path-info "${2:?missing store path}" > /dev/null 2>&1; then
+      echo 'the dependency build is not in the store; nothing to export'
+      exit 0
+    fi
     nix copy --to "file://$cache?compression=zstd" "${2:?missing store path}"
     du -sh "$cache"
     ;;
