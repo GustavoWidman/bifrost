@@ -118,7 +118,9 @@ pub fn render(
 fn crossing(bridge: &Bridge, relay: SocketAddr) -> Vec<Value> {
     let mut steps = Vec::new();
     if let Some(hash) = &bridge.password {
-        steps.push(json!({"limit": {"rate": "10/s", "burst": 100}}));
+        // counts who knows the password too, and a development server sends a page as hundreds of
+        // files. a password is too long to be guessed at any rate
+        steps.push(json!({"limit": {"rate": "200/s", "burst": 2000}}));
         steps.push(json!({"basicAuth": {"users": {USER: hash.as_str()}, "realm": "bifrost"}}));
     }
     let mut headers = json!({"X-Forwarded-Proto": "https"});
