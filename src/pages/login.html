@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex">
+<title>who goes there?</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;min-height:100svh;display:grid;place-content:center;justify-items:center;text-align:center;background:#fff;color:#1d1a22;font:16px/1.5 system-ui,sans-serif}
+pre{margin:0;font:min(11px,calc((100vw - 32px)/51))/1 ui-monospace,Menlo,Consolas,monospace;text-align:left}
+i{font-style:normal}
+h1{margin:32px 16px 4px;font-size:28px;letter-spacing:-.02em}
+p{margin:0 16px;color:#6a6673}
+form{display:flex;gap:8px;margin:20px 16px 0}
+input,button{font:16px ui-monospace,Menlo,Consolas,monospace;padding:9px 14px;border-radius:8px;border:1px solid #c9ccd6;background:none;color:inherit}
+input{width:17ch;min-width:0}
+button{background:#1d1a22;border-color:#1d1a22;color:#fff;font-family:inherit;font-weight:600;cursor:pointer}
+:focus-visible{outline:2px solid #1c61b4;outline-offset:2px}
+canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+.crossing :is(h1,p,form){opacity:0;transition:opacity .12s}
+.crossing pre{animation:hit .45s .11s}
+.wrong form{animation:no .3s}
+@keyframes hit{20%{filter:saturate(2.5) brightness(1.25)}}
+@keyframes no{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.a{color:#dd8089}.b{color:#c22f41}.c{color:#dd9a5c}.d{color:#b95f10}.e{color:#c9ae45}.f{color:#8f7100}.g{color:#5fb193}.h{color:#13795a}.i{color:#74a3d8}.j{color:#1c61b4}.k{color:#a58bd8}.l{color:#6a3dbb}.m{color:#2b2436}.n{color:#a9adba}
+@media(prefers-color-scheme:dark){body{background:#0b0c12;color:#f7f3ec}p{color:#a09ca6}input{border-color:#4a5064}button{background:#f7f3ec;border-color:#f7f3ec;color:#0b0c12}:focus-visible{outline-color:#7cc4ff}.a{color:#c94f5c}.b{color:#ff7f88}.c{color:#c97a35}.d{color:#ffb066}.e{color:#b9a23f}.f{color:#ffe27a}.g{color:#3fa07c}.h{color:#76e8bb}.i{color:#3f86cf}.j{color:#7cc4ff}.k{color:#8a63cf}.l{color:#c5a2ff}.m{color:#fff}.n{color:#4a5064}}
+</style>
+<pre aria-hidden="true">
+                         <i class=g>..---   __   -_    </i><i class=e>_-   __   ---..</i>
+                <i class=i>_.-- ``-,   </i><i class=g>'__ ._"__~~+~~</i><i class=e>~~+~~__"_..__'   </i><i class=c>,-`` --._</i>
+           <i class=i>_.-'_   ' _,,_&lt;</i><i class=j>>/=</i><i class=i>=</i><i class=g>/"</i><i class=h>}</i><i class=g>""''~;</i><i class=h>=</i><i class=g>"</i><i class=n>""</i><i class=e>"</i><i class=f>></i><i class=e>;-^^""</i><i class=f>{</i><i class=e>""</i><i class=c>_</i><i class=d>=\&lt;</i><i class=c>>~,__ '   _'-._</i>
+        <i class=k>_-' -.._ _</i><i class=i>"&lt;</i><i class=j>/\/</i><i class=i>","</i><i class=j>\</i><i class=i>_ __</i><i class=m>_</i><i class=j>[</i><i class=n>_</i><i class=m>=~*o\_]}{[_/o*_=</i><i class=e>_</i><i class=d>]</i><i class=m>_</i><i class=n>_</i><i class=c>_</i><i class=n>_</i><i class=c>_</i><i class=d>?</i><i class=c>","</i><i class=d>\/?</i><i class=c>~"</i><i class=a>_ _..- '-_</i>
+       <i class=k>~'  --- _=\</i><i class=l>/</i><i class=k>"_"~,_,;</i><i class=m>!o&lt;~o}==""</i><i class=n>"_..    .</i><i class=m>"""^=?o&lt;>o"</i><i class=a>,,</i><i class=b>/</i><i class=a>,~"_"</i><i class=b>\</i><i class=a>/=_ ---  `~</i>
+      <i class=k>~`      _/></i><i class=l>?</i><i class=k>"~,</i><i class=a>_</i><i class=n>_</i><i class=b>/</i><i class=k>;"</i><i class=m>=={\#</i><i class=n>"---_,    --------   </i><i class=m>`%/}==</i><i class=a>"</i><i class=n>!</i><i class=k>/__</i><i class=a>,~"</i><i class=b>?</i><i class=a>&lt;\_      `~</i>
+      <i class=a>"_      `</i><i class=b>\</i><i class=a>"</i><i class=b>{&lt;?</i><i class=a>"</i><i class=n>_</i><i class=a>__;</i><i class=b>[</i><i class=m>]"x[o{_  </i><i class=n>'   --.,--- --. </i><i class=m>_/o\x"[</i><i class=l>[</i><i class=k>___</i><i class=n>_</i><i class=k>"</i><i class=l>?>}</i><i class=k>"</i><i class=l>/</i><i class=k>'      _"</i>
+       <i class=a>'- ` `___^&lt;</i><i class=b>></i><i class=a>~_</i><i class=b>x</i><i class=a>"</i><i class=c>____</i><i class=d>/</i><i class=m>?</i><i class=c>"</i><i class=m>?\}?o**(;;;;;,,,>+*o?]x?</i><i class=i>"</i><i class=m>?</i><i class=i>&lt;____</i><i class=k>"</i><i class=l>x</i><i class=k>_&lt;</i><i class=l>&lt;</i><i class=k>~^___` ` -'</i>
+         <i class=a>`-,</i><i class=c>_  _.--'~">~,~</i><i class=d>[</i><i class=c>__.,,</i><i class=f>}</i><i class=e>-^'</i><i class=m>"=</i><i class=e>/"</i><i class=f>?</i><i class=m>??</i><i class=h>??\</i><i class=m>="</i><i class=g>_^-</i><i class=h>{</i><i class=n>~</i><i class=i>;</i><i class=n>-_</i><i class=i>_</i><i class=j>]</i><i class=i>&lt;;~</i><i class=j>&lt;</i><i class=i>"~'-.._  _</i><i class=k>,-'</i>
+             <i class=c>'-.. .- ` `":""^</i><i class=e>;~-</i><i class=f>]x</i><i class=e>~&lt;></i><i class=f>/</i><i class=e>"</i><i class=f>=</i><i class=e>~&lt;</i><i class=g>|~</i><i class=h>=</i><i class=g>_"&lt;>~</i><i class=h>&lt;[</i><i class=g>~~;</i><i class=i>^"":"` ` -. ..-'</i>
+                   <i class=c>' --,.  </i><i class=e>.-'   _~``'"~    </i><i class=g>~````~_   '-.  </i><i class=i>.,-- '</i>
+                                 <i class=e>' -------</i><i class=g>------- '</i>
+</pre>
+<h1>who goes there?</h1>
+<p>this bridge has a password.</p>
+<form method="post" action="/.bifrost">
+<input type="password" name="password" aria-label="password" autocomplete="current-password" autofocus required>
+<button>cross</button>
+</form>
+<script type="module">
+const form = document.forms[0];
+const note = document.querySelector("p");
+
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  const body = new URLSearchParams(new FormData(form));
+  let answer;
+  try {
+    // the right password is answered with a redirect, which is not followed from here
+    answer = await fetch(form.action, { method: "POST", body, redirect: "manual" });
+  } catch {
+    return form.submit();
+  }
+  if (answer.type === "opaqueredirect") return cross();
+  note.textContent = "that's not it. try again.";
+  form.password.select();
+  document.body.className = "";
+  void form.offsetWidth; // starts the animation over
+  document.body.className = "wrong";
+};
+
+/** Shows the beam, then the page that was asked for. The beam runs until that page is there. */
+function cross() {
+  const away = location.pathname.startsWith("/.bifrost");
+  const go = () => (away ? location.replace("/") : location.reload());
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return go();
+  document.body.className = "crossing";
+  const draw = beam(document.querySelector("pre"));
+  let start;
+  let drawn = -Infinity;
+  requestAnimationFrame(function frame(now) {
+    start ??= now;
+    if (now - drawn > 30) {
+      draw(now - start);
+      drawn = now;
+    }
+    requestAnimationFrame(frame);
+  });
+  setTimeout(go, 450);
+}
+
+// The beam is engraved like the drawing: it is a field of ink with 3 x 5 samples for each
+// character, and each cell gets the character whose own ink lies most like the field under it.
+
+const MARKS = " .,:;'\"`^~-_=+*!|/\\()[]{}<>?#%xvo";
+const INK =
+  "0000000000000000000000000a00000000000000a02300000a00000a00000000a00000a02300a00400000000005a52420000000000b00110000000000b06460000000000003226870000000000004840000000000000000005850005855850000000000806d60400000002724f42220000700900500a00000800800800800500180810905406008101800900450060910901800a00521900900810a02501b21801801801a42b10810810814a10a20906900900652a00900960905600002947810240000004921874200005951470600a00000568caac86610009579c22c87690000006761f17370000008184a40d0000000797909595000";
+const GLYPHS = [...MARKS]
+  .map((mark, at) => {
+    const ink = [...INK.slice(at * 15, at * 15 + 15)].map((digit) => parseInt(digit, 16) / 15);
+    return { mark, ink, mean: ink.reduce((sum, x) => sum + x) / 15 };
+  })
+  .sort((a, b) => a.mean - b.mean);
+const HEAVIEST = GLYPHS.at(-1).mean;
+
+/** The character for a cell of 15 samples. */
+function engrave(cell, mean) {
+  const weight = Math.min(1, mean) * HEAVIEST;
+  let best = Infinity;
+  let mark = " ";
+  for (const glyph of GLYPHS) {
+    const off = glyph.mean - weight;
+    let distance = off * off * 210;
+    for (let k = 0; k < 15 && distance < best; k++) distance += (glyph.ink[k] - cell[k] * 0.8) ** 2;
+    if (distance < best) {
+      best = distance;
+      mark = glyph.mark;
+    }
+  }
+  return mark;
+}
+
+const clamp = (v, low = 0, high = 1) => Math.min(high, Math.max(low, v));
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, v) => {
+  const t = clamp((v - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+const hash = (x, y, seed) => {
+  let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 607000170)) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+};
+const noise = (x, y, seed = 0) => {
+  const [left, top] = [Math.floor(x), Math.floor(y)];
+  const [u, v] = [smooth(0, 1, x - left), smooth(0, 1, y - top)];
+  const row = (y) => mix(hash(left, y, seed), hash(left + 1, y, seed), u);
+  return mix(row(top), row(top + 1), v);
+};
+
+/** The size of a sample, and where the middle of the mark lies, as the drawing has them. */
+const SAMPLE = 4.9 / 160;
+const GROUND = -1.35;
+/** How long the light takes to come down, in ms. */
+const FALL = 130;
+const WHITE = 6;
+
+/** The light `up` from the ground and `x` from its middle: how much, and which of the colours. */
+function light(x, up, now, front) {
+  if (up > -0.16 * Math.sqrt(Math.max(0, 1 - (x / 0.95) ** 2))) {
+    const across = x / (0.72 + 0.34 * Math.exp(-Math.max(up, 0) * 3.2) + 0.03 * up);
+    const edge = Math.abs(across);
+    if (edge < 1.25) {
+      const along = -(up + now * 11) * 0.9;
+      const streaks = noise(along * 0.8 + 40, across * 7 + 7, 1) + noise(along * 1.5, across * 19 + 7, 5);
+      const body = 1 - smooth(0.86, 1.22, edge + 0.22 * noise(along * 1.7, across > 0 ? 3 : 8, 7));
+      const ink =
+        mix(1.25, 0.55, smooth(0, 0.9, edge)) *
+        body *
+        (0.18 + 0.95 * smooth(0.36, 0.78, streaks * 0.55)) *
+        mix(0.72, 1.15, noise(along * 4.5, across * 34, 9)) *
+        (front > 0 ? smooth(-0.1, 0.9, up - front - 1.3 * noise(x * 7, 3)) : 1);
+      if (edge < 0.2 + 0.1 * noise(along * 2, 4) && ink > 0.34) return [ink * 1.1, WHITE];
+      const sway = 0.13 * Math.sin(along * 1.2 + across * 2) + 0.1 * (noise(along * 1.1, across * 5, 2) - 0.5);
+      if (ink > 0.02) return [ink, clamp(Math.floor((across / 2 + 0.5 + sway) * 6), 0, 5)];
+    }
+  }
+  // what the foot throws up once it is down
+  if (front > 0 || up < 0.03) return [0, 0];
+  const angle = Math.atan2(up, x);
+  const reach = 1 - Math.exp((FALL / 1000 - now) * 16);
+  const far = Math.hypot(x, up * 1.3) + noise(angle * 26, 9) * 0.9 * reach;
+  const ray = smooth(0.5, 0.8, noise(angle * 26, 2 + now * 5, 4)) * smooth(2.6 * reach, 0.7 * reach, far) * 0.9;
+  return ray > 0.1 ? [ray, Math.floor(noise(angle * 13, 6) * 5.99)] : [0, 0];
+}
+
+/** Lays a beam over the page that lands on the mark in `pre`. Gives what draws it at a time. */
+function beam(pre) {
+  const { font, fontSize } = getComputedStyle(pre);
+  const box = pre.getBoundingClientRect();
+  const colours = [..."abcdefghijklm"].map((name) => {
+    const probe = pre.appendChild(Object.assign(document.createElement("i"), { className: name }));
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  });
+  const paper = getComputedStyle(document.body).backgroundColor;
+  const canvas = document.body.appendChild(document.createElement("canvas"));
+  const pen = canvas.getContext("2d");
+  const scale = Math.min(2, devicePixelRatio);
+  canvas.width = innerWidth * scale;
+  canvas.height = innerHeight * scale;
+  pen.scale(scale, scale);
+  pen.font = font;
+  pen.textBaseline = "middle";
+
+  // the drawing is 84 characters wide, and its middle is 3 lines above the first one that is left
+  const high = parseFloat(fontSize);
+  const wide = pen.measureText("0").width;
+  const middle = box.left + 42 * wide;
+  const centre = box.top - 3 * high;
+  const above = Math.ceil(centre / high);
+  const top = above * 5 * SAMPLE - GROUND;
+  const cell = new Float32Array(15);
+  const votes = new Float32Array(7);
+
+  return (ms) => {
+    const now = ms / 1000;
+    const front = top * (1 - ms / FALL);
+    pen.clearRect(0, 0, innerWidth, innerHeight);
+    for (let row = -above; row < 11; row++) {
+      for (let col = -29; col < 29; col++) {
+        let mean = 0;
+        votes.fill(0);
+        for (let k = 0; k < 15; k++) {
+          const x = (col * 3 + (k % 3) + 0.5) * SAMPLE;
+          const up = -(row * 5 + Math.floor(k / 3) + 0.5) * SAMPLE - GROUND;
+          const [ink, colour] = light(x, up, now, front);
+          cell[k] = clamp(ink);
+          mean += cell[k] / 15;
+          votes[colour] += cell[k];
+        }
+        if (mean < 0.018) continue;
+        const colour = votes.indexOf(Math.max(...votes));
+        const [left, y] = [middle + col * wide, centre + row * high];
+        pen.fillStyle = paper;
+        pen.fillRect(left, y, wide + 0.5, high + 0.5);
+        pen.fillStyle = colours[colour === WHITE ? 12 : colour * 2 + (mean > 0.42 ? 1 : 0)];
+        pen.fillText(engrave(cell, mean), left, y + high / 2);
+      }
+    }
+  };
+}
+</script>
+</html>

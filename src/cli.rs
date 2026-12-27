@@ -15,9 +15,9 @@ use crate::api;
 use crate::client::{Client, Failure};
 use crate::config::Config;
 use crate::doctor;
+use crate::door;
 use crate::ledger::{HostHeader, Limit};
 use crate::name::{Name, Zone, Zones};
-use crate::password::USER;
 use crate::range::Range;
 use crate::relay::{self, Ended, Order};
 use crate::server::{self, Options};
@@ -248,7 +248,11 @@ fn announce(opened: &api::Opened, client: &Client) {
     let bridge = &opened.bridge;
     print(&bridge.url);
     match &opened.password {
-        Some(password) => say(&format!("user {USER}, password {password}, shown only now")),
+        Some(password) => {
+            say(&format!("password {password}, shown only now"));
+            let path = door::PATH;
+            say(&format!("no typing: {}{path}/{password}", bridge.url));
+        }
         None if bridge.protected => say("it asks for the password it was given before"),
         None => {}
     }
@@ -426,12 +430,8 @@ fn crossed(crossing: &api::Crossing, zone: &TimeZone) -> String {
         seconds if seconds < 1.0 => format!("{:.0}ms", seconds * 1000.0),
         seconds => format!("{seconds:.1}s"),
     };
-    let user = match &crossing.user {
-        Some(user) => format!("  {}", plain(user)),
-        None => String::new(),
-    };
     format!(
-        "{}  {}  {}  {}  {took}  {}{user}",
+        "{}  {}  {}  {}  {took}  {}",
         at.strftime("%H:%M:%S"),
         crossing.status,
         plain(&crossing.method),
@@ -530,7 +530,6 @@ mod tests {
             status: 200,
             duration: 0.0121,
             remote_ip: "203.0.113.9".to_owned(),
-            user: None,
         };
         let line = crossed(&crossing, &TimeZone::UTC);
         assert_eq!(line, "02:41:07  200  GET  /a\\u{1b}[2J  12ms  203.0.113.9");
