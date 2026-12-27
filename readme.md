@@ -182,6 +182,7 @@ when a relay goes quiet, visitors read that the bridge is out. when it's back, s
 - **whoever may open bridges may close all of them.** the keeper lets a machine in or it doesn't. it's for one person's machines, or for people who'd lend each other a laptop.
 - **the service has to speak plain http.** a dev server that insists on its own https won't get along with the relay's end of the line.
 - **`--lan` means the router's public address.** some providers put many homes behind one of those. then your lan is bigger than you think, and `--password` helps.
+- **the password takes the `Authorization` header.** a page that sends its own there, as many apis want, gets a 401 on a bridge with `--password`. use one of the other flags for it.
 - **a reboot ends the relay.** the bridge stays in the list, but it leads nowhere until you open the port again.
 
 ## releases
