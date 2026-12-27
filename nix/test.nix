@@ -180,6 +180,10 @@ in
         password = said.split("password ")[1].split(",")[0].split()[0]
         assert status("docs") == "401"
         assert status("docs", f"-u bifrost:{password}") == "200"
+        assert "who goes there?" in visitor.succeed("curl -ks -H 'Accept: text/html' https://docs.${zone}/")
+        link = f"https://docs.${zone}/.bifrost/{password}/"
+        assert link.rstrip("/") in said, said
+        assert "on call: nobody" in visitor.succeed(f"curl -ksL -c /tmp/jar -b /tmp/jar {link}")
 
     with subtest("a bridge for the tailnet is no bridge to anybody else"):
         url = laptop.succeed("bifrost open 4317 --name docs --tailscale 2>/dev/null").strip()
