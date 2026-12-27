@@ -307,7 +307,9 @@ fn callers_that_are_not_let_in_are_refused() {
     for kind in ["application/x-www-form-urlencoded", "text/plain"] {
         assert_eq!(post(&api, kind).status, 415, "{kind}");
     }
-    assert_eq!(post("evil.example.com", json).status, 403);
+    for host in ["evil.example.com", "evil:45733"] {
+        assert_eq!(post(host, json).status, 403, "{host}");
+    }
     let health = |host: &str| {
         let answer = world.call_as("GET", "/healthz", host, json, "");
         answer.unwrap().status

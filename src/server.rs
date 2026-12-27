@@ -174,14 +174,15 @@ async fn no_rebinding(request: Request, next: Next) -> Response {
         true => next.run(request).await,
         false => Refusal::new(
             StatusCode::FORBIDDEN,
-            "the keeper answers to its ip address and its tailnet name only",
+            "the keeper answers to its ip address and its full name under ts.net only",
         )
         .into_response(),
     }
 }
 
-/// Whether `host`, as a request has it, is one nobody can point elsewhere in public dns: an ip
-/// address, a single label or a name of the tailnet.
+/// Whether `host`, as a request has it, is one nobody can point elsewhere: an ip address or a name
+/// of the tailnet. A single label is not, as the network a machine is in chooses the domain it is
+/// looked up under.
 fn private(host: &str) -> bool {
     if host.parse::<SocketAddr>().is_ok() || host.parse::<IpAddr>().is_ok() {
         return true;
@@ -204,10 +205,8 @@ fn private(host: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     };
-    label(&name)
-        || name
-            .strip_suffix(".ts.net")
-            .is_some_and(|rest| rest.split('.').all(label))
+    name.strip_suffix(".ts.net")
+        .is_some_and(|rest| rest.split('.').all(label))
 }
 
 /// A machine of the tailnet that is let in.
@@ -574,9 +573,6 @@ mod tests {
             "100.64.0.1",
             "[fd7a:115c:a1e0::1]:45733",
             "[::1]",
-            "oracle",
-            "oracle:45733",
-            "localhost",
             "oracle.tail0000.ts.net",
             "Oracle.Tail0000.TS.net.:45733",
         ] {
@@ -588,6 +584,8 @@ mod tests {
     fn a_public_name_is_not() {
         for host in [
             "",
+            "evil",
+            "evil:45733",
             "evil.example.com",
             "evil.example.com:45733",
             "ts.net.example.com",
@@ -595,7 +593,7 @@ mod tests {
             ".ts.net",
             "100.64.0.1.example.com",
             "a:b:c",
-            "oracle:port",
+            "oracle.tail0000.ts.net:port",
         ] {
             assert!(!private(host), "{host}");
         }
