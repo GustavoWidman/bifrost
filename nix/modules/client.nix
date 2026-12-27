@@ -27,8 +27,8 @@ in
       type = types.str;
       example = "http://100.64.0.1:45733";
       description = ''
-        Where the keeper answers, on the tailnet. Its host is an IP address, a single label or a
-        name under ts.net, since the keeper refuses every other one.
+        Where the keeper answers, on the tailnet. Its host is an IP address or a full name
+        under ts.net, since the keeper refuses every other one.
       '';
     };
 

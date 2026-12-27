@@ -98,7 +98,7 @@ the keeper asks tailscale on its own machine who is behind each connection, and 
 
 whoever is let in sees every bridge and may extend or close it. a machine opens only its own ports, because the keeper takes the address from the connection and never from the request.
 
-a web page can't use your browser to open a bridge. the keeper takes nothing but json, sends no cors headers, and answers only to an ip address, a single label or a name under `.ts.net` as its host.
+a web page can't use your browser to open a bridge. the keeper takes nothing but json, sends no cors headers, and answers only to an ip address or a full name under `.ts.net` as its host.
 
 ## what it keeps
 
