@@ -53,6 +53,9 @@ def main():
             return
         if not args.base:
             parser.error("check requires --base")
+        if not git("ls-tree", "--name-only", args.base, "--", "Cargo.toml"):
+            print(f"version: {version}, the first one")
+            return
         previous = tomllib.loads(git("show", f"{args.base}:Cargo.toml"))["package"]["version"]
         if semver(version) <= semver(previous):
             raise ValueError(f"version must increase from {previous}; got {version}")
