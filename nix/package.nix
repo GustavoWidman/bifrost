@@ -80,7 +80,7 @@ craneLib.buildPackage (
     # the skill tells a coding agent how to use the bifrost it's installed with
     postInstall = ''
       mkdir -p $out/share/bifrost
-      cp -r ${../skills} $out/share/bifrost/skills
+      cp -r --no-preserve=mode ${../skills} $out/share/bifrost/skills
       installShellCompletion --cmd bifrost \
         --bash <($out/bin/bifrost completions bash) \
         --fish <($out/bin/bifrost completions fish) \
