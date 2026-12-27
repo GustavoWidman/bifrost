@@ -97,11 +97,32 @@ bifrost open 3000 --password
 
 the first three add up, so `--tailscale --lan` lets both in. a password comes on top of them.
 
-everybody else gets a 404. it's the same 404 as for a name that never existed, byte for byte, so it doesn't even say that there's something to be kept out of.
+everybody they keep out gets a 404. it's the same 404 as for a name that never existed, byte for byte, so it doesn't even say that there's something to be kept out of.
 
 `--lan` goes by the public address tailscale sees your machine behind. if your router gets a new one, the rule follows within seconds.
 
 `--tailscale` prints an address under a second domain that leads to your server's tailnet address. it has to, because a phone that opens the public one comes in from the internet like everyone else, tailnet or not.
+
+### the password
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/login-dark.webp">
+  <img src="docs/img/login-light.webp" alt="the login page twice. on the left a ring of six colours lies over the words who goes there, this bridge has a password, and a field with a button that says cross. on the right a beam has come down on the ring">
+</picture>
+
+```console
+$ bifrost open 3000 --name docs --password
+https://docs.preview.example.com
+password k7Hq-wP2m-xR9d, shown only now
+no typing: https://docs.preview.example.com/.bifrost/k7Hq-wP2m-xR9d
+open until mon 28 dec, 23:40. `bifrost close docs` takes it down.
+```
+
+whoever opens the address types the password once, and the beam takes them to the page they asked for. the browser keeps it in a cookie that no other bridge can read.
+
+the last link skips all that and goes straight in, which is the one you want on a phone. put a path behind it to land on a certain page, like `/.bifrost/k7Hq-wP2m-xR9d/report.html`. the password is in there, so send it like you'd send a password.
+
+scripts use basic auth, with any user name: `curl -u bifrost:k7Hq-wP2m-xR9d https://docs.preview.example.com`. every other `Authorization` header goes to your service untouched.
 
 ## for agents
 
@@ -182,7 +203,8 @@ when a relay goes quiet, visitors read that the bridge is out. when it's back, s
 - **whoever may open bridges may close all of them.** the keeper lets a machine in or it doesn't. it's for one person's machines, or for people who'd lend each other a laptop.
 - **the service has to speak plain http.** a dev server that insists on its own https won't get along with the relay's end of the line.
 - **`--lan` means the router's public address.** some providers put many homes behind one of those. then your lan is bigger than you think, and `--password` helps.
-- **the password takes the `Authorization` header.** a page that sends its own there, as many apis want, gets a 401 on a bridge with `--password`. use one of the other flags for it.
+- **your service gets the password too.** it's in the cookie that comes with every request. it opens nothing but that one bridge, though maybe don't log your headers.
+- **a page on one bridge can't simply call another that has a password.** browsers leave the cookie out of such requests. if your frontend and its api are on two bridges, use one of the other flags for the api.
 - **a reboot ends the relay.** the bridge stays in the list, but it leads nowhere until you open the port again.
 
 ## releases
