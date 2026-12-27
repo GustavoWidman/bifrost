@@ -4,7 +4,7 @@ mod common;
 
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{
     Answer, Kind, Said, Service, TAILNET_ZONE, Tunnel, World, ZONE, processes, signal, upstreamer,
@@ -194,6 +194,22 @@ fn closing_cuts_the_connections_that_are_open() {
     assert!(world.bifrost(&["close", "socket"]).ok);
     let cut = tunnel.cut_after();
     assert!(cut < Duration::from_secs(8), "{cut:?}");
+}
+
+#[test]
+fn an_open_connection_outlives_other_changes_and_holds_no_stop() {
+    let mut world = World::start();
+    let (service, other) = (Service::start(), Service::start());
+    let host = world.open(service.port, &[]);
+    let mut tunnel = Tunnel::open(&world, &host);
+    world.open(other.port, &[]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(tunnel.echoes());
+
+    let start = Instant::now();
+    assert!(world.stop_keeper());
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(2500), "{took:?}");
 }
 
 #[test]

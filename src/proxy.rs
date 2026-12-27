@@ -32,8 +32,8 @@ const GONE: Page = Page {
 const START: Duration = Duration::from_secs(10);
 /// How long a reload may take. It is over in milliseconds unless the proxy hangs.
 const RELOAD: Duration = Duration::from_secs(20);
-/// How long the proxy may take to stop. It gives open requests 10 seconds itself.
-const STOP: Duration = Duration::from_secs(12);
+/// How long the proxy may take to stop. It gives open requests a second itself.
+const STOP: Duration = Duration::from_secs(3);
 
 /// An answer the proxy gives by itself.
 struct Page {
@@ -99,6 +99,8 @@ pub fn render(
         "workers": 2,
         "listen": {"http": [listen], "https": []},
         "trustedProxies": {"from": ["127.0.0.1"], "header": "X-Real-IP"},
+        // an open websocket would hold a stop for all of it, with every bridge down meanwhile
+        "timeouts": {"shutdown": "1s"},
         "sites": [{
             "name": "bridges",
             "hosts": zones.hosts("*"),
