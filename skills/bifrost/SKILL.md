@@ -21,7 +21,9 @@ can keep listening on localhost. The address stops working when its time is over
 
    The address is the only thing on stdout, so `url=$(bifrost open 3000)` works. The command
    returns at once and the bridge stays up without it.
-3. Fetch the address yourself before you hand it over, a page and one of its assets.
+3. Fetch the address yourself before you hand it over, a page and one of its assets. A 404 means
+   that this machine is not among those the flags let in, which is likely with `--only`. Then
+   `bifrost ls` shows whether the bridge is open, and `bifrost doctor` whether it works.
 4. Give the person the address, until when it works, and the password if there is one. The
    password is shown only once.
 
@@ -40,7 +42,8 @@ whoever gets the link is in.
 The first three add up. Everybody else gets the 404 of a name that doesn't exist.
 
 - For the person you work for, use `--tailscale` when their device is on the tailnet.
-- For somebody else, use `--password`.
+- For somebody else, use `--password`. It takes the `Authorization` header, so it breaks a page
+  that sends its own, like a Bearer token.
 - Leave everything out only for what may be public, or for a webhook whose sender you can't name.
 - Never open a database, an admin page, a debugger or a file listing of a home folder to everyone.
 
