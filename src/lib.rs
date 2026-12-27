@@ -9,6 +9,7 @@ pub mod cli;
 pub mod client;
 pub mod config;
 mod doctor;
+pub mod door;
 pub mod keeper;
 pub mod ledger;
 pub mod name;

@@ -121,9 +121,6 @@ fn a_password_is_asked_for_and_never_dropped() {
     };
     assert_eq!(world.get(&host).status, 401);
     assert_eq!(login("wrong"), 401);
-    // a page of a development server is as many files
-    assert!((0..300).all(|_| login(&password) == 200));
-
     let again = world.bifrost(&["open", &port]);
     assert_eq!(again.host(), host);
     assert!(!again.err.contains(&password));
@@ -133,6 +130,127 @@ fn a_password_is_asked_for_and_never_dropped() {
     let replaced = world.bifrost(&["open", &port, "--password"]).password();
     assert_eq!(login(&password), 401);
     assert_eq!(login(&replaced), 200);
+}
+
+/// What a browser has once it was let in.
+fn pass(password: &str) -> String {
+    format!("Cookie: theme=dark; __Host-bifrost={password}")
+}
+
+#[test]
+fn a_browser_types_the_password_once() {
+    let world = World::start();
+    let service = Service::start();
+    let port = service.port.to_string();
+    let said = world.bifrost(&["open", &port, "--password"]);
+    let (host, password) = (said.host(), said.password());
+
+    let asked = world.get_as(&host, "192.0.2.1", &[HTML]);
+    assert_eq!(asked.status, 401);
+    assert_eq!(asked.header("cache-control"), Some("no-store"));
+    assert_eq!(asked.header("www-authenticate"), None, "the browser's own");
+    assert!(asked.body.contains("<p>this bridge has a password.</p>"));
+    let script = world.get(&host);
+    assert!(script.body.starts_with("this bridge has a password: curl"));
+
+    let from = |page: &str| format!("Referer: https://{host}{page}");
+    let kind = "Content-Type: application/x-www-form-urlencoded";
+    let enter = |password: &str, page: &str| {
+        let headers = [HTML, kind, &from(page)];
+        let body = format!("password={password}");
+        world.ask_as(&host, "192.0.2.1", "POST /.bifrost", &headers, &body)
+    };
+    let refused = enter("k7Hq-wP2m-xR9d", "/a/page");
+    assert_eq!(refused.status, 403);
+    assert!(refused.body.contains("<p>that's not it. try again.</p>"));
+    assert_eq!(refused.header("set-cookie"), None);
+
+    let let_in = enter(&password, "/a/page?x=1");
+    assert_eq!(let_in.status, 303);
+    assert_eq!(let_in.header("location"), Some("/a/page?x=1"));
+    let cookie = let_in.header("set-cookie").unwrap();
+    let expected = format!("__host-bifrost={}; path=/; ", password.to_lowercase());
+    assert!(cookie.starts_with(&expected), "{cookie}");
+    assert!(cookie.ends_with("; secure; httponly; samesite=lax"));
+    // pasted with a line break behind it, on the page a wrong one led to
+    let pasted = enter(&format!("{password}%0A"), "/.bifrost");
+    assert_eq!(pasted.header("location"), Some("/"));
+
+    // a page of a development server is as many files
+    let pass = pass(&password);
+    assert!((0..300).all(|_| world.get_as(&host, "192.0.2.1", &[&pass]).status == 200));
+    let tunnel = Tunnel::ask(&world, &host, &format!("{pass}\r\n"));
+    assert!(tunnel.unwrap().echoes());
+    assert!(Tunnel::ask(&world, &host, "").is_none());
+}
+
+#[test]
+fn a_link_with_the_password_leads_straight_in() {
+    let world = World::start();
+    let service = Service::start();
+    let port = service.port.to_string();
+    let said = world.bifrost(&["open", &port, "--password"]);
+    let (host, password) = (said.host(), said.password());
+    let link = format!("https://{host}/.bifrost/{password}");
+    assert!(said.err.contains(&link), "{}", said.err);
+
+    let follow = |rest: &str| {
+        let what = format!("GET /.bifrost/{rest}");
+        world.ask_as(&host, "192.0.2.1", &what, &[HTML], "")
+    };
+    for (rest, page) in [
+        ("", "/"),
+        ("/", "/"),
+        ("/a/page?x=1", "/a/page?x=1"),
+        ("//evil.example/", "/"),
+    ] {
+        let let_in = follow(&format!("{password}{rest}"));
+        assert_eq!(let_in.status, 303, "{rest}");
+        assert_eq!(let_in.header("location"), Some(page), "{rest}");
+        assert!(let_in.header("set-cookie").is_some(), "{rest}");
+    }
+    for (rest, status) in [("", 401), ("k7Hq-wP2m-xR9d", 403), ("k7Hq/page", 403)] {
+        let refused = follow(rest);
+        assert_eq!(refused.status, status, "{rest}");
+        assert_eq!(refused.header("set-cookie"), None, "{rest}");
+        assert!(refused.body.contains("<form"), "{rest}");
+    }
+}
+
+#[test]
+fn a_service_gets_its_own_authorization_and_never_the_doors() {
+    let world = World::start();
+    let (one, two, open) = (Service::start(), Service::start(), Service::start());
+    let protected = |service: &Service| {
+        let said = world.bifrost(&["open", &service.port.to_string(), "--password"]);
+        (said.host(), said.password())
+    };
+    let (host, password) = protected(&one);
+    let (other, _) = protected(&two);
+    let get = |host: &str, headers: &[&str]| world.get_as(host, "192.0.2.1", headers);
+
+    let bearer = "Authorization: Bearer mine";
+    let pass = pass(&password);
+    let crossed = get(&host, &[&pass, bearer]);
+    assert_eq!(crossed.body, format!("/page of {host} with Bearer mine"));
+    assert_eq!(get(&host, &[bearer]).status, 401);
+    let basic = format!("Authorization: Basic {}", base64(&format!("me:{password}")));
+    for headers in [&[&*basic][..], &[&*pass, &*basic]] {
+        assert_eq!(get(&host, headers).body, format!("/page of {host}"));
+    }
+    let open = world.open(open.port, &[]);
+    let through = get(&open, &[bearer]);
+    assert_eq!(through.body, format!("/page of {open} with Bearer mine"));
+
+    // a password opens its own bridge, whatever a visitor says the bridge is
+    let name = host.split_once('.').unwrap().0;
+    let name = format!("X-Bifrost-Name: {name}");
+    for headers in [&[&*pass][..], &[&*pass, &*name], &[&*basic, &*name]] {
+        assert_eq!(get(&other, headers).status, 401);
+    }
+    let what = format!("GET /.bifrost/{password}");
+    let link = world.ask_as(&other, "192.0.2.1", &what, &[&name], "");
+    assert_eq!(link.status, 403);
 }
 
 #[test]
@@ -588,6 +706,8 @@ fn looks_unopened(world: &World, host: &str, ip: &str) {
         let expected: Answer = world.get_as(&nobody, ip, headers);
         assert_eq!(expected.status, 404);
         assert_eq!(world.get_as(host, ip, headers), expected, "{host} for {ip}");
+        let door = world.ask_as(host, ip, "GET /.bifrost", headers, "");
+        assert_eq!(door, expected, "the door of {host} for {ip}");
     }
 }
 

@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +23,7 @@ use tokio::time::sleep;
 
 use crate::api;
 use crate::config::Ports;
+use crate::door;
 use crate::keeper::{self, Fault, Keeper, Settings};
 use crate::ledger::{Ask, Limit, Refused};
 use crate::name::{Name, Zones};
@@ -75,6 +76,15 @@ pub async fn serve(options: Options) -> Result<(), String> {
     let listener = TcpListener::bind(options.listen)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", options.listen))?;
+    // no port of its own to configure: the proxy is told which one it got
+    let door = async {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let at = listener.local_addr()?;
+        Ok::<_, std::io::Error>((listener, at))
+    };
+    let (door, door_at) = door
+        .await
+        .map_err(|error| format!("cannot listen for the proxy's questions: {error}"))?;
     let upstreamer = Upstreamer {
         program: options.upstreamer,
         listen: options.proxy,
@@ -86,6 +96,7 @@ pub async fn serve(options: Options) -> Result<(), String> {
         limit: options.limit,
         ledger: options.state.join("bridges.json"),
         access_log: options.runtime.join("access.log"),
+        door: door_at,
         upstreamer: upstreamer.clone(),
     })?);
 
@@ -109,6 +120,9 @@ pub async fn serve(options: Options) -> Result<(), String> {
     let done = tokio::select! {
         served = async { axum::serve(listener, service).await } => {
             Err(format!("the api stopped: {served:?}"))
+        }
+        served = async { axum::serve(door, door::router(Arc::clone(&keeper))).await } => {
+            Err(format!("the door stopped: {served:?}"))
         }
         ended = proxy.ended() => Err(match ended {
             Ok(status) => format!("the proxy stopped: {status}"),
@@ -481,7 +495,7 @@ async fn dial(caller: Caller, Order(relay): Order<api::Relay>) -> Result<StatusC
 }
 
 /// The lines of the access log about the bridge's name, as they come, until it closes. The ones
-/// who may not cross it are among them.
+/// who may not cross it are among them, and links with a password in them are not.
 async fn logs(
     State(app): State<App>,
     caller: Caller,
@@ -536,7 +550,10 @@ impl Tail {
         loop {
             while let Some(line) = self.ready.pop_front() {
                 let crossing = serde_json::from_slice::<api::Crossing>(&line);
-                if crossing.is_ok_and(|crossing| hosts.contains(&crossing.host)) {
+                let link = format!("{}/", door::PATH);
+                if crossing.is_ok_and(|crossing| {
+                    hosts.contains(&crossing.host) && !crossing.target.starts_with(&link)
+                }) {
                     return Some(line);
                 }
             }
@@ -608,7 +625,7 @@ mod tests {
 
     fn line(host: &str, target: &str) -> String {
         format!(
-            r#"{{"ts":"2026-12-26T23:41:07.123Z","remote_ip":"203.0.113.9","host":"{host}","method":"GET","target":"{target}","user":null,"status":200,"duration":0.012}}"#
+            r#"{{"ts":"2026-12-26T23:41:07.123Z","remote_ip":"203.0.113.9","host":"{host}","method":"GET","target":"{target}","status":200,"duration":0.012}}"#
         ) + "\n"
     }
 
@@ -637,6 +654,8 @@ mod tests {
         log.set_len(0).unwrap();
         log.write_all(line("a", "/again").as_bytes()).unwrap();
         assert_eq!(tail.next(&a), Some(line("a", "/again").into_bytes()));
+        log.write_all(line("a", "/.bifrost/k7Hq-wP2m-xR9d").as_bytes())
+            .unwrap();
         assert_eq!(tail.next(&a), None);
     }
 }

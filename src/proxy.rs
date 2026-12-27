@@ -11,9 +11,9 @@ use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, timeout};
 
+use crate::door;
 use crate::ledger::{Bridge, HostHeader, Ledger};
 use crate::name::{OWN, Zones};
-use crate::password::USER;
 
 const STANDING: Page = Page {
     html: include_str!("pages/standing.html"),
@@ -64,12 +64,13 @@ fn literal(text: &str) -> String {
 }
 
 /// The config that serves `ledger` in `zones` on `listen`. A bridge that is not `live` answers
-/// that its far end is gone, without a connection to it. Whoever may not cross a bridge gets what
+/// that its far end is gone, without a connection to it. One with a password has its `door`. Whoever may not cross a bridge gets what
 /// a name without one gets, and nothing that tells the two apart.
 pub fn render(
     zones: &Zones,
     listen: SocketAddr,
     access_log: &Path,
+    door: SocketAddr,
     ledger: &Ledger,
     live: impl Fn(&Bridge) -> bool,
 ) -> String {
@@ -86,7 +87,7 @@ pub fn render(
         };
         match bridge.relay().filter(|_| live(bridge)) {
             Some(relay) => {
-                json!({"name": name, "when": when, "routes": crossing(bridge, relay)})
+                json!({"name": name, "when": when, "routes": crossing(bridge, relay, door)})
             }
             None => json!({"name": name, "when": when, "error": 502}),
         }
@@ -117,13 +118,19 @@ pub fn render(
 }
 
 /// The steps of a bridge whose relay is there.
-fn crossing(bridge: &Bridge, relay: SocketAddr) -> Vec<Value> {
+fn crossing(bridge: &Bridge, relay: SocketAddr, door: SocketAddr) -> Vec<Value> {
     let mut steps = Vec::new();
-    if let Some(hash) = &bridge.password {
-        // counts who knows the password too, and a development server sends a page as hundreds of
-        // files. a password is too long to be guessed at any rate
-        steps.push(json!({"limit": {"rate": "200/s", "burst": 2000}}));
-        steps.push(json!({"basicAuth": {"users": {USER: hash.as_str()}, "realm": "bifrost"}}));
+    if bridge.password.is_some() {
+        let headers = json!({door::NAME: bridge.name.as_str()});
+        steps.push(json!({
+            "when": {"path": [door::PATH, format!("{}/*", door::PATH)]},
+            "proxy": {"to": format!("http://{door}"), "headers": headers},
+        }));
+        steps.push(json!({"forwardAuth": {
+            "to": format!("http://{door}{}", door::CHECK),
+            "headers": headers,
+            "copyHeaders": ["Authorization"],
+        }}));
     }
     let mut headers = json!({"X-Forwarded-Proto": "https"});
     if bridge.host == HostHeader::Local {
@@ -280,7 +287,9 @@ mod tests {
             tailnet: Some("tail.example.com".parse().unwrap()),
         };
         let listen = "127.0.0.1:45734".parse().unwrap();
-        let config = render(&zones, listen, Path::new("/run/access.log"), ledger, live);
+        let door = "127.0.0.1:45000".parse().unwrap();
+        let log = Path::new("/run/access.log");
+        let config = render(&zones, listen, log, door, ledger, live);
         let mut config: Value = serde_json::from_str(&config).unwrap();
         config["sites"][0]["routes"].take()
     }
@@ -311,12 +320,25 @@ mod tests {
     fn a_protected_bridge_asks_before_it_leads_anywhere() {
         let mut ledger = Ledger::default();
         let (_, hash) = password::mint().unwrap();
-        let kept = hash.clone();
-        add(&mut ledger, "locked", 3000, |ask| ask.password = Some(kept));
+        add(&mut ledger, "locked", 3000, |ask| ask.password = Some(hash));
         let steps = route(&routes(&ledger, |_| true), "locked")["routes"].take();
-        assert!(steps[0]["limit"].is_object());
-        assert_eq!(steps[1]["basicAuth"]["users"]["bifrost"], hash.as_str());
-        assert!(steps[2]["proxy"].is_object());
+        let headers = json!({"X-Bifrost-Name": "locked"});
+        assert_eq!(
+            steps[0],
+            json!({
+                "when": {"path": ["/.bifrost", "/.bifrost/*"]},
+                "proxy": {"to": "http://127.0.0.1:45000", "headers": headers},
+            })
+        );
+        assert_eq!(
+            steps[1],
+            json!({"forwardAuth": {
+                "to": "http://127.0.0.1:45000/check",
+                "headers": headers,
+                "copyHeaders": ["Authorization"],
+            }})
+        );
+        assert_eq!(steps[2]["proxy"]["to"], "http://100.64.0.2:43000");
     }
 
     #[test]

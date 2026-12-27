@@ -120,6 +120,4 @@ pub struct Crossing {
     /// In seconds.
     pub duration: f64,
     pub remote_ip: String,
-    #[serde(default)]
-    pub user: Option<String>,
 }

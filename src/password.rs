@@ -1,25 +1,27 @@
 //! Passwords the keeper makes for bridges, and their hashes.
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD_NO_PAD;
+use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 
 use crate::random;
 
-/// The user name every protected bridge asks for.
-pub const USER: &str = "bifrost";
-
 const ALPHABET: &[u8] = b"23456789abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
 
-/// Twelve letters of the alphabet are 69 bits, which no cost has to make up for.
-const COST: u32 = 6;
-
-/// A bcrypt hash, as the proxy takes it.
+/// The hash of a password. A fast one will do, and needs no salt: twelve random letters are 69
+/// bits, which nobody goes through.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PasswordHash(String);
 
 impl PasswordHash {
-    pub fn as_str(&self) -> &str {
-        &self.0
+    fn of(password: &str) -> Self {
+        Self(BASE64_STANDARD_NO_PAD.encode(digest(&SHA256, password.as_bytes())))
+    }
+
+    pub fn is_of(&self, password: &str) -> bool {
+        *self == Self::of(password)
     }
 }
 
@@ -27,9 +29,8 @@ impl PasswordHash {
 pub fn mint() -> Result<(String, PasswordHash), String> {
     let part = || random::letters(ALPHABET, 4);
     let password = format!("{}-{}-{}", part()?, part()?, part()?);
-    let hash = bcrypt::hash(&password, COST)
-        .map_err(|error| format!("cannot hash a password: {error}"))?;
-    Ok((password, PasswordHash(hash)))
+    let hash = PasswordHash::of(&password);
+    Ok((password, hash))
 }
 
 #[cfg(test)]
@@ -41,8 +42,9 @@ mod tests {
         let (password, hash) = mint().unwrap();
         let (other, _) = mint().unwrap();
         assert_eq!(password.len(), 14, "{password}");
-        assert!(hash.as_str().starts_with("$2b$06$"));
-        assert!(bcrypt::verify(&password, hash.as_str()).unwrap());
-        assert!(!bcrypt::verify(&other, hash.as_str()).unwrap());
+        assert!(hash.is_of(&password));
+        assert!(!hash.is_of(&other));
+        assert!(!hash.is_of(""));
+        assert!(!hash.is_of(&hash.0));
     }
 }

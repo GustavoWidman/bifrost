@@ -1,13 +1,14 @@
 //! The bridges of a tailnet, written down and served. Every change goes through one place, which
 //! has the ledger on disk and the proxy at work on it before it says that it is done.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -18,6 +19,7 @@ use tokio::time::{sleep, timeout};
 use crate::api;
 use crate::ledger::{Ask, Bridge, Heard, Ledger, Limit, Refused, Term};
 use crate::name::{Name, Zones};
+use crate::password::PasswordHash;
 use crate::proxy::{self, Reload, Upstreamer};
 use crate::range::Range;
 use crate::rule::Rule;
@@ -55,16 +57,30 @@ pub struct Settings {
     /// Where the ledger is kept.
     pub ledger: PathBuf,
     pub access_log: PathBuf,
+    /// Where the proxy asks who may cross a bridge with a password.
+    pub door: SocketAddr,
     pub upstreamer: Upstreamer,
 }
 
 pub struct Keeper {
     pub settings: Settings,
     state: Mutex<State>,
+    /// The passwords of the bridges the proxy serves. A change holds the state until the proxy has
+    /// it, and the proxy asks about requests meanwhile.
+    locks: RwLock<Locks>,
     /// Wakes the timer when a lease may end sooner than it knew.
     changed: Notify,
     /// Says that the proxy takes no more changes.
     lost: Notify,
+}
+
+type Locks = BTreeMap<Name, PasswordHash>;
+
+fn locks(ledger: &Ledger) -> Locks {
+    let bridges = ledger.bridges();
+    bridges
+        .filter_map(|bridge| Some((bridge.name.clone(), bridge.password.clone()?)))
+        .collect()
 }
 
 struct State {
@@ -92,6 +108,7 @@ impl Keeper {
         write(&settings.upstreamer.config, config.as_bytes(), false)?;
         Ok(Self {
             settings,
+            locks: RwLock::new(locks(&ledger)),
             state: Mutex::new(State {
                 ledger,
                 heard,
@@ -194,6 +211,12 @@ impl Keeper {
         let open = state.ledger.bridges().filter(|bridge| bridge.until > now);
         open.map(|bridge| show(&self.settings.zones, &state.heard, bridge, now))
             .collect()
+    }
+
+    /// Whether `password` is the one of the bridge `name`.
+    pub fn opens(&self, name: &Name, password: &str) -> bool {
+        let locks = self.locks.read().expect("no writer panics");
+        locks.get(name).is_some_and(|hash| hash.is_of(password))
     }
 
     /// Waits until nobody knows what the proxy serves. Only a new one is sure to serve the bridges
@@ -319,6 +342,7 @@ impl Keeper {
             }
             return Err(Fault::Broken(error));
         }
+        *self.locks.write().expect("no writer panics") = locks(&next.ledger);
         state.ledger = next.ledger;
         state.heard = next.heard;
         state.config = config;
@@ -379,6 +403,7 @@ fn render(settings: &Settings, ledger: &Ledger, heard: &Heard, now: Timestamp) -
         &settings.zones,
         settings.upstreamer.listen,
         &settings.access_log,
+        settings.door,
         ledger,
         |bridge| heard.live(bridge, now),
     )

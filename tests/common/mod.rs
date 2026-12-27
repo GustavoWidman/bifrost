@@ -191,10 +191,19 @@ impl World {
 
     /// A request by a visitor at `ip`, with more header lines.
     pub fn get_as(&self, host: &str, ip: &str, headers: &[&str]) -> Answer {
+        self.ask_as(host, ip, "GET /page", headers, "")
+    }
+
+    /// A request by a visitor at `ip` for a method and a path, with more header lines and a body.
+    pub fn ask_as(&self, host: &str, ip: &str, what: &str, headers: &[&str], body: &str) -> Answer {
         let headers: String = headers.iter().map(|line| format!("{line}\r\n")).collect();
+        let length = match body.len() {
+            0 => String::new(),
+            length => format!("Content-Length: {length}\r\n"),
+        };
         let request = format!(
-            "GET /page HTTP/1.1\r\nHost: {host}\r\nX-Real-IP: {ip}\r\nConnection: close\r\n\
-             {headers}\r\n"
+            "{what} HTTP/1.1\r\nHost: {host}\r\nX-Real-IP: {ip}\r\nConnection: close\r\n\
+             {headers}{length}\r\n{body}"
         );
         exchange(self.proxy, &request).unwrap()
     }
@@ -301,6 +310,14 @@ pub struct Answer {
     pub body: String,
 }
 
+impl Answer {
+    /// The value of the header `name`, in lowercase like the header itself.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let mut lines = self.headers.iter();
+        lines.find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+    }
+}
+
 /// Sends `request` and reads until the other side closes.
 pub fn exchange(to: SocketAddr, request: &str) -> std::io::Result<Answer> {
     let mut stream = TcpStream::connect(to)?;
@@ -329,7 +346,8 @@ pub fn exchange(to: SocketAddr, request: &str) -> std::io::Result<Answer> {
 /// How a [`Service`] behaves.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Answers with the Host and the path it was asked for, and echoes on an upgraded connection.
+    /// Answers with the Host, the path and the Authorization it was asked with, and echoes on an
+    /// upgraded connection.
     Plain,
     /// Refuses a Host other than localhost, as development servers do.
     Picky,
@@ -360,6 +378,7 @@ impl Service {
 fn serve(mut stream: TcpStream, kind: Kind) -> Option<()> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let (mut path, mut host, mut upgrade) = (String::new(), String::new(), false);
+    let mut authorization = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 {
@@ -369,6 +388,9 @@ fn serve(mut stream: TcpStream, kind: Kind) -> Option<()> {
         match line.split_once(": ") {
             Some((name, value)) if name.eq_ignore_ascii_case("host") => value.clone_into(&mut host),
             Some((name, _)) if name.eq_ignore_ascii_case("upgrade") => upgrade = true,
+            Some((name, value)) if name.eq_ignore_ascii_case("authorization") => {
+                authorization = format!(" with {value}");
+            }
             None if line.is_empty() => break,
             None => line.split(' ').nth(1)?.clone_into(&mut path),
             Some(_) => {}
@@ -383,7 +405,7 @@ fn serve(mut stream: TcpStream, kind: Kind) -> Option<()> {
     }
     let (status, body) = match kind == Kind::Picky && !host.starts_with("localhost:") {
         true => (403, "blocked host".to_owned()),
-        false => (200, format!("{path} of {host}")),
+        false => (200, format!("{path} of {host}{authorization}")),
     };
     let answer = format!(
         "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -397,12 +419,18 @@ pub struct Tunnel(TcpStream);
 
 impl Tunnel {
     pub fn open(world: &World, host: &str) -> Self {
+        Self::ask(world, host, "").unwrap()
+    }
+
+    /// A tunnel asked for with one more header line, or none if it is refused.
+    pub fn ask(world: &World, host: &str, header: &str) -> Option<Self> {
         let mut stream = TcpStream::connect(world.proxy).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let request = format!(
-            "GET /socket HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n"
+            "GET /socket HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\
+             {header}\r\n"
         );
         stream.write_all(request.as_bytes()).unwrap();
         let mut head = Vec::new();
@@ -411,8 +439,7 @@ impl Tunnel {
             stream.read_exact(&mut byte).unwrap();
             head.push(byte[0]);
         }
-        assert!(head.starts_with(b"HTTP/1.1 101 "));
-        Self(stream)
+        head.starts_with(b"HTTP/1.1 101 ").then_some(Self(stream))
     }
 
     pub fn echoes(&mut self) -> bool {
