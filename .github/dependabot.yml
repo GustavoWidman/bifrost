@@ -1,0 +1,57 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/Sao_Paulo
+    allow:
+      - dependency-type: all
+    ignore:
+      # from 3.6 on, its rustls comes with aws-lc instead of ring
+      - dependency-name: ureq
+        versions: [">=3.6"]
+    groups:
+      crates:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [no-release]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: nix
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/Sao_Paulo
+    # upstreamer's releases come from the same hands, so they need no waiting time
+    cooldown:
+      default-days: 3
+      exclude: [upstreamer]
+    groups:
+      inputs:
+        patterns: ["*"]
+    labels: [no-release]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/Sao_Paulo
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: [no-release]
+    commit-message:
+      prefix: build
+      include: scope
