@@ -178,6 +178,7 @@ impl World {
             .args(args)
             .env_remove("BIFROST_URL")
             .env("XDG_CONFIG_HOME", self.path("config"))
+            .env("XDG_STATE_HOME", self.path("home"))
             .stdin(Stdio::null());
         command
     }

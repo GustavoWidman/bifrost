@@ -84,6 +84,15 @@ pub struct Bridges {
     pub bridges: Vec<Bridge>,
 }
 
+impl Bridges {
+    /// The bridges of the caller that lead to `place`.
+    pub fn leads_to(&self, place: &Place) -> impl Iterator<Item = &Bridge> {
+        self.bridges
+            .iter()
+            .filter(move |bridge| bridge.node == self.node && bridge.place == *place)
+    }
+}
+
 /// A relay of the caller, by its port.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Relay {
