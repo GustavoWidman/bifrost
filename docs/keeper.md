@@ -132,6 +132,10 @@ if `bridges.json` can't be read, the keeper refuses to start and leaves the file
 
 a relay outlives the command, the shell and the terminal that started it. it doesn't outlive a systemd unit: if your agent runs inside of one and that unit stops, systemd takes the relay with it. the bridge then answers that it's out, until the port is opened again.
 
+a relay that runs a service has a second process beside it, `bifrost watcher`. it does nothing until the relay is gone, and then stops the service if the relay couldn't. it ignores a polite `pkill bifrost`. `pkill -9 bifrost` takes both at once, and then the service stays.
+
+the command of a service never leaves the machine. the keeper only knows the port.
+
 ## keeping an eye on it
 
 `http://100.64.0.1:45733/healthz` answers `ok` on the tailnet while the keeper runs. `https://bifrost.preview.example.com` answers 200 from the outside, through the proxy, the certificate and the keeper's own upstreamer, so it's the one to put in your monitoring. no bridge can take that name.
