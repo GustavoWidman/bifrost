@@ -2,8 +2,9 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader};
-use std::process::Stdio;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use common::{
@@ -105,6 +106,163 @@ fn a_service_on_ipv6_loopback_alone_is_reached() {
     let service = Service::on("[::1]:0", Kind::Plain);
     let host = world.open(service.port, &[]);
     assert_eq!(world.get(&host).status, 200);
+}
+
+/// A folder with a small site, below the world's own.
+fn site(world: &World) -> std::path::PathBuf {
+    let site = world.path("site");
+    std::fs::create_dir_all(site.join("assets")).unwrap();
+    for (name, text) in [
+        ("index.html", "<h1>front</h1>"),
+        ("about.html", "about"),
+        ("assets/app.js", "0123456789"),
+        (".env", "secret"),
+    ] {
+        std::fs::write(site.join(name), text).unwrap();
+    }
+    std::fs::canonicalize(site).unwrap()
+}
+
+#[test]
+fn a_folder_answers_without_a_service() {
+    let world = World::start();
+    let site = site(&world);
+    let opened = |what: &str| {
+        let said = world
+            .command(&["open", what])
+            .current_dir(world.path("."))
+            .output();
+        let said = Said::from(said.unwrap());
+        assert!(said.ok, "{}", said.err);
+        said.host()
+    };
+    let host = opened("site");
+    let ask = |path: &str, headers: &[&str]| {
+        world.ask_as(&host, "192.0.2.1", &format!("GET {path}"), headers, "")
+    };
+    let front = ask("/", &[]);
+    assert_eq!((front.status, &*front.body), (200, "<h1>front</h1>"));
+    assert_eq!(
+        front.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert_eq!(ask("/about", &[]).body, "about");
+    for path in ["/.env", "/assets", "/assets/", "/no"] {
+        let answer = ask(path, &[]);
+        assert_eq!(answer.status, 404, "{path}");
+        assert!(!answer.body.contains("secret"));
+    }
+
+    // what browsers ask of media and of files they have already, through the proxy
+    let part = ask("/assets/app.js", &["Range: bytes=2-4"]);
+    assert_eq!((part.status, &*part.body), (206, "234"));
+    let tag = part.header("etag").unwrap().to_owned();
+    let known = ask("/assets/app.js", &[&format!("If-None-Match: {tag}")]);
+    assert_eq!((known.status, &*known.body), (304, ""));
+
+    let list = world.bifrost(&["ls"]).out;
+    assert!(list.contains(site.to_str().unwrap()), "{list}");
+    let relays = world.relays();
+    for same in ["./site/", site.to_str().unwrap()] {
+        assert_eq!(opened(same), host, "{same}");
+    }
+    assert!(within(5, || world.relays() == relays));
+
+    // a build that starts from nothing shows on the next reload
+    std::fs::remove_dir_all(&site).unwrap();
+    assert_eq!(ask("/", &[]).status, 404);
+    std::fs::create_dir(&site).unwrap();
+    std::fs::write(site.join("index.html"), "rebuilt").unwrap();
+    assert_eq!(ask("/", &[]).body, "rebuilt");
+
+    assert!(world.bifrost(&["close", &host]).ok);
+    assert_eq!(ask("/", &[]).status, 404);
+    assert!(within(8, || world.relays().is_empty()));
+}
+
+#[test]
+fn many_slow_downloads_leave_room_for_others() {
+    let world = World::start();
+    let site = site(&world);
+    let film = std::fs::File::create(site.join("film.mp4")).unwrap();
+    film.set_len(64 << 20).unwrap();
+    // a system that lets a process start with few files, and raise that itself
+    let open = world.command(&["open", site.to_str().unwrap()]);
+    let mut limited = Command::new("sh");
+    limited
+        .args(["-c", "ulimit -Sn 40 && exec \"$0\" \"$@\""])
+        .arg(open.get_program())
+        .args(open.get_args())
+        .env_remove("BIFROST_URL")
+        .envs(
+            open.get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        );
+    let said = Said::from(limited.output().unwrap());
+    assert!(said.ok, "{}", said.err);
+    let host = said.host();
+    let slow = || {
+        let mut stream = TcpStream::connect(world.proxy).unwrap();
+        let patience = Some(Duration::from_secs(10));
+        stream.set_read_timeout(patience).unwrap();
+        write!(stream, "GET /film.mp4 HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        let mut start = [0; 12];
+        stream.read_exact(&mut start).unwrap();
+        assert_eq!(&start, b"HTTP/1.1 200");
+        stream
+    };
+    let downloads: Vec<TcpStream> = (0..30).map(|_| slow()).collect();
+    let about = world.ask_as(&host, "192.0.2.1", "GET /about", &[], "");
+    assert_eq!((about.status, &*about.body), (200, "about"));
+    drop(downloads);
+}
+
+#[test]
+fn a_single_file_answers_alone_and_behind_a_password() {
+    let world = World::start();
+    let site = site(&world);
+    let about = site.join("about.html");
+    let said = world.bifrost(&["open", about.to_str().unwrap(), "--password"]);
+    let (host, password) = (said.host(), said.password());
+    assert_eq!(world.get(&host).status, 401);
+    let encoded = base64(&format!("bifrost:{password}"));
+    let login = format!("Authorization: Basic {encoded}");
+    let ask = |path: &str| {
+        let what = format!("GET {path}");
+        world.ask_as(&host, "192.0.2.1", &what, &[&login], "")
+    };
+    assert_eq!(ask("/").body, "about");
+    assert_eq!(ask("/about.html").body, "about");
+    assert_eq!(ask("/index.html").status, 404);
+}
+
+#[test]
+fn what_is_no_port_and_no_file_opens_nothing() {
+    let world = World::start();
+    std::fs::create_dir(world.path("empty")).unwrap();
+    for (what, why) in [
+        ("0", "is no port"),
+        ("70000", "./70000"),
+        ("no/such/folder", "there is nothing at"),
+        ("", "there is nothing at"),
+        (".", "home folder"),
+        ("/", "home folder"),
+    ] {
+        let mut command = world.command(&["open", what]);
+        command
+            .current_dir(world.path("."))
+            .env("HOME", world.path("empty"));
+        let said = Said::from(command.output().unwrap());
+        assert!(!said.ok && said.out.is_empty(), "{what}");
+        assert!(said.err.contains(why), "{what}: {}", said.err);
+    }
+    assert!(world.bridges().is_empty());
+    let said = world.bifrost(&["open", world.path("empty").to_str().unwrap()]);
+    assert!(
+        said.ok && said.err.contains("no index.html"),
+        "{}",
+        said.err
+    );
 }
 
 #[test]
@@ -540,8 +698,18 @@ fn a_field_the_keeper_does_not_know_opens_nothing() {
         "port": service.port, "relay": service.port, "password": false, "host": "public",
         "onyl": {"tailnet": true, "lan": false, "ranges": []},
     });
-    let answer = world.call("POST", "/api/bridges", Some(ask)).unwrap();
-    assert_eq!(answer.status, 422);
+    let relay = service.port;
+    let place = json!({"relay": relay, "password": false, "host": "public"});
+    let both = json!({
+        "port": service.port, "files": "/srv", "relay": relay, "password": false, "host": "public",
+    });
+    let relative = json!({
+        "files": "srv", "relay": relay, "password": false, "host": "public",
+    });
+    for ask in [ask, place, both, relative] {
+        let answer = world.call("POST", "/api/bridges", Some(ask)).unwrap();
+        assert_eq!(answer.status, 422, "{}", answer.body);
+    }
     assert!(world.bridges().is_empty());
 }
 

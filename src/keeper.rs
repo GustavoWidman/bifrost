@@ -131,7 +131,7 @@ impl Keeper {
             let state = self.state.lock().await;
             state
                 .ledger
-                .found(&ask.node, ask.port, ask.name.as_ref())
+                .found(&ask.node, &ask.place, ask.name.as_ref())
                 .filter(|bridge| state.heard.live(bridge, Timestamp::now()))
                 .and_then(Bridge::relay)
         };
@@ -384,7 +384,7 @@ fn show(zones: &Zones, heard: &Heard, bridge: &Bridge, now: Timestamp) -> api::B
         name: bridge.name.clone(),
         url: zone.unwrap_or(&zones.public).url(&bridge.name),
         node: bridge.node.clone(),
-        port: bridge.port,
+        place: bridge.place.clone(),
         opened: bridge.opened,
         until: bridge.until,
         live: heard.live(bridge, now),

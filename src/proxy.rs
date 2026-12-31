@@ -12,7 +12,7 @@ use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::door;
-use crate::ledger::{Bridge, HostHeader, Ledger};
+use crate::ledger::{Bridge, HostHeader, Ledger, Place};
 use crate::name::{OWN, Zones};
 
 const STANDING: Page = Page {
@@ -133,8 +133,8 @@ fn crossing(bridge: &Bridge, relay: SocketAddr, door: SocketAddr) -> Vec<Value> 
         }}));
     }
     let mut headers = json!({"X-Forwarded-Proto": "https"});
-    if bridge.host == HostHeader::Local {
-        headers["Host"] = json!(format!("localhost:{}", bridge.port));
+    if let (HostHeader::Local, Place::Port(port)) = (bridge.host, &bridge.place) {
+        headers["Host"] = json!(format!("localhost:{port}"));
     }
     steps.push(json!({"proxy": {"to": format!("http://{relay}"), "headers": headers}}));
     steps
@@ -258,7 +258,7 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
-    use crate::ledger::{Ask, Limit};
+    use crate::ledger::{Ask, Limit, Place};
     use crate::name::Name;
     use crate::password;
     use crate::rule::Rule;
@@ -266,7 +266,7 @@ mod tests {
     fn add(ledger: &mut Ledger, name: &str, port: u16, change: impl FnOnce(&mut Ask)) {
         let mut ask = Ask {
             node: "laptop".to_owned(),
-            port,
+            place: Place::Port(port),
             relay: SocketAddr::from(([100, 64, 0, 2], port + 40_000)),
             name: Some(name.parse().unwrap()),
             term: Limit(60).term(None).unwrap(),

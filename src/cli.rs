@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::Shell;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -16,7 +16,8 @@ use crate::client::{Client, Failure};
 use crate::config::Config;
 use crate::doctor;
 use crate::door;
-use crate::ledger::{HostHeader, Limit, NEVER};
+use crate::files::Files;
+use crate::ledger::{HostHeader, Limit, NEVER, Place};
 use crate::name::{Name, Zone, Zones};
 use crate::range::Range;
 use crate::relay::{self, Ended, Order};
@@ -25,7 +26,8 @@ use crate::service;
 use crate::span;
 use crate::whois::{self, Allow, Gate};
 
-/// Open a bridge from the internet to a port on this machine, for two days unless you say
+/// Open a bridge from the internet to a port or a folder of this machine, for two days unless you
+/// say
 #[derive(Parser)]
 #[command(name = "bifrost", version, arg_required_else_help = true)]
 struct Cli {
@@ -35,7 +37,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Make a port on this machine public at https://<name>.<zone>
+    /// Make a port, a folder or a file of this machine public at https://<name>.<zone>
     Open(Open),
     /// List the open bridges of this machine, or of every machine with --all
     Ls {
@@ -77,9 +79,10 @@ enum Command {
 
 #[derive(Args)]
 struct Open {
-    /// The port, of a service that listens on localhost
-    #[arg(value_parser = clap::value_parser!(u16).range(1..))]
-    port: u16,
+    /// The port of a service that listens on localhost, or a folder or a file, which needs no
+    /// service
+    #[arg(value_name = "PORT|PATH", value_hint = ValueHint::AnyPath)]
+    place: String,
     /// The name to open it under, instead of a random one
     #[arg(long)]
     name: Option<Name>,
@@ -104,7 +107,7 @@ struct Open {
     /// Stay in the foreground, and close the bridge on Ctrl-C
     #[arg(long)]
     wait: bool,
-    /// The Host the service gets: the bridge's, localhost, or whichever of the two it answers to
+    /// The Host a service gets: the bridge's, localhost, or whichever of the two it answers to
     #[arg(long, value_enum, default_value_t = HostChoice::Auto)]
     host_header: HostChoice,
 }
@@ -201,15 +204,27 @@ fn client() -> Result<Client, String> {
     Ok(Client::new(Config::find()?.keeper))
 }
 
-fn open(asked: Open) -> Result<(), String> {
-    let port = asked.port;
+/// The place that `text` names: a port if it is a number, and a path otherwise.
+fn place(text: &str) -> Result<Place, String> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Files::find(text).map(Place::Files);
+    }
+    match text.parse() {
+        Ok(port @ 1..) => Ok(Place::Port(port)),
+        _ => Err(format!(
+            "{text} is no port, they go from 1 to 65535. a folder of that name is ./{text}"
+        )),
+    }
+}
+
+/// Checks that the service on `port` is there, and finds out which `Host` it gets.
+fn service_host(port: u16, choice: HostChoice) -> Result<HostHeader, String> {
     let service = service::find(port).ok_or_else(|| {
         format!(
             "nothing answers on port {port} of this machine. start the service, then open it again"
         )
     })?;
-    let config = Config::find()?;
-    let host = match asked.host_header {
+    Ok(match choice {
         HostChoice::Public => HostHeader::Public,
         HostChoice::Local => HostHeader::Local,
         HostChoice::Auto => {
@@ -219,7 +234,24 @@ fn open(asked: Open) -> Result<(), String> {
             }
             host
         }
+    })
+}
+
+fn open(asked: Open) -> Result<(), String> {
+    let place = place(&asked.place)?;
+    let host = match &place {
+        Place::Port(port) => service_host(*port, asked.host_header)?,
+        Place::Files(files) => {
+            if !files.has_front_page() {
+                say(
+                    "the folder has no index.html, so the address itself answers 404. its files \
+                     answer at their own paths",
+                );
+            }
+            HostHeader::Public
+        }
     };
+    let config = Config::find()?;
     let only = api::Only {
         tailnet: asked.tailscale,
         lan: asked.lan,
@@ -228,7 +260,7 @@ fn open(asked: Open) -> Result<(), String> {
     let order = Order {
         keeper: config.keeper.clone(),
         ports: config.ports,
-        port,
+        place,
         name: asked.name,
         seconds: asked.seconds,
         password: asked.password,
@@ -349,10 +381,24 @@ fn list(all: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// `place` as a list has it: a port as its number, and a path from the home folder on.
+fn short(place: &Place) -> String {
+    match place {
+        Place::Port(port) => port.to_string(),
+        Place::Files(files) => {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            match files.path().strip_prefix(&home) {
+                Ok(rest) if !home.is_empty() => format!("~/{}", rest.display()),
+                _ => files.to_string(),
+            }
+        }
+    }
+}
+
 /// The lines that list `bridges`, with a column for the machine if `machines`.
 fn table(bridges: &[api::Bridge], machines: bool, now: Timestamp) -> Vec<String> {
     let row = |cells: [&str; 6]| cells.map(str::to_owned);
-    let mut rows = vec![row(["NAME", "MACHINE", "PORT", "LEFT", "WHO", "URL"])];
+    let mut rows = vec![row(["NAME", "MACHINE", "TO", "LEFT", "WHO", "URL"])];
     rows.extend(bridges.iter().map(|bridge| {
         let left = match bridge.until == NEVER {
             true => span::EVER,
@@ -372,7 +418,7 @@ fn table(bridges: &[api::Bridge], machines: bool, now: Timestamp) -> Vec<String>
         [
             bridge.name.to_string(),
             bridge.node.clone(),
-            bridge.port.to_string(),
+            short(&bridge.place),
             span::left(left),
             who,
             format!("{}{gone}", bridge.url),
@@ -497,7 +543,7 @@ mod tests {
             name: name.parse().unwrap(),
             url: format!("https://{name}.example.com"),
             node: "laptop".to_owned(),
-            port: 3000,
+            place: Place::Port(3000),
             opened: Timestamp::UNIX_EPOCH,
             until: Timestamp::from_second(21_120).unwrap(),
             live,
@@ -518,14 +564,14 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "NAME  PORT  LEFT   WHO                                     URL",
+                "NAME  TO    LEFT   WHO                                     URL",
                 "one   3000  5h52m  anyone                                  https://one.example.com",
                 "two   3000  5h52m  tailnet, lan, 203.0.113.0/24, password  https://two.example.com  \
                  (its relay is gone)",
             ]
         );
         let lines = table(&bridges, true, Timestamp::UNIX_EPOCH);
-        assert!(lines[0].starts_with("NAME  MACHINE  PORT"));
+        assert!(lines[0].starts_with("NAME  MACHINE  TO"));
     }
 
     #[test]
