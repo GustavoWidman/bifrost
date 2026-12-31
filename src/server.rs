@@ -16,6 +16,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -25,7 +26,7 @@ use crate::api;
 use crate::config::Ports;
 use crate::door;
 use crate::keeper::{self, Fault, Keeper, Settings};
-use crate::ledger::{Ask, Limit, Refused};
+use crate::ledger::{Ask, Limit, NEVER, Refused};
 use crate::name::{Name, Zones};
 use crate::password;
 use crate::proxy::Upstreamer;
@@ -308,9 +309,7 @@ impl Caller {
         let status = match &fault {
             Fault::Refused(Refused::Taken { .. }) => StatusCode::CONFLICT,
             Fault::Refused(Refused::Unknown(_)) => StatusCode::NOT_FOUND,
-            Fault::Refused(Refused::TooLong { .. } | Refused::NoTime { .. }) => {
-                StatusCode::BAD_REQUEST
-            }
+            Fault::Refused(Refused::TooLong { .. } | Refused::NoTime) => StatusCode::BAD_REQUEST,
             Fault::Unreachable(relay) => return self.unreachable(*relay),
             Fault::Broken(error) => {
                 eprintln!("bifrost: {error}");
@@ -359,6 +358,14 @@ impl Caller {
                  {open} on {node}'s tailnet interface"
             ),
         )
+    }
+}
+
+/// What the log says a bridge is open until.
+fn end(until: Timestamp) -> String {
+    match until == NEVER {
+        true => "it is closed".to_owned(),
+        false => until.to_string(),
     }
 }
 
@@ -419,7 +426,10 @@ async fn open(
     let (bridge, kept_relay) = opened.map_err(|fault| caller.refused(fault))?;
     eprintln!(
         "bifrost: {} opened {} to its port {} until {}",
-        caller.node, bridge.name, bridge.port, bridge.until
+        caller.node,
+        bridge.name,
+        bridge.port,
+        end(bridge.until)
     );
     Ok(Json(api::Opened {
         bridge,
@@ -469,7 +479,9 @@ async fn extend(
     let bridge = bridge.map_err(|fault| caller.refused(fault))?;
     eprintln!(
         "bifrost: {} extended {} until {}",
-        caller.node, bridge.name, bridge.until
+        caller.node,
+        bridge.name,
+        end(bridge.until)
     );
     Ok(Json(api::Extended { bridge }))
 }

@@ -363,6 +363,54 @@ fn extending_moves_the_end() {
 }
 
 #[test]
+fn a_bridge_for_ever_is_open_until_it_is_closed_where_the_keeper_allows_it() {
+    let world = World::start();
+    let service = Service::start();
+    let port = service.port.to_string();
+    let refused = world.bifrost(&["open", &port, "--for", "ever"]);
+    assert!(
+        !refused.ok && refused.err.contains("48h") && refused.err.contains("--max"),
+        "{}",
+        refused.err
+    );
+    assert!(world.bridges().is_empty());
+
+    let mut world = World::with(&["--max", "ever"], upstreamer());
+    let said = world.bifrost(&["open", &port, "--name", "stays"]);
+    assert!(said.ok, "{}", said.err);
+    assert!(world.bifrost(&["ls"]).out.contains("47h"));
+
+    let extended = world.bifrost(&["extend", "stays", "--for", "ever"]);
+    assert!(
+        extended.err.contains("until it's closed"),
+        "{}",
+        extended.err
+    );
+    let left = |world: &World| {
+        let list = world.bifrost(&["ls"]).out;
+        let line = list.lines().nth(1).unwrap().to_owned();
+        line.split_whitespace().nth(2).unwrap().to_owned()
+    };
+    assert_eq!(left(&world), "ever");
+    // the relay takes the new end, and so does a keeper that reads its bridges back
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(world.stop_keeper());
+    world.start_keeper();
+    assert_eq!(left(&world), "ever");
+    assert_eq!(world.get(&said.host()).status, 200);
+    assert_eq!(world.relays().len(), 1);
+
+    let again = world.bifrost(&["open", &port]);
+    assert!(
+        again.err.contains("open until `bifrost close stays`"),
+        "{}",
+        again.err
+    );
+    assert!(world.bifrost(&["close", "stays"]).ok);
+    assert!(within(8, || world.relays().is_empty()));
+}
+
+#[test]
 fn bridges_outlive_a_restart_of_the_keeper() {
     let mut world = World::start();
     let service = Service::start();

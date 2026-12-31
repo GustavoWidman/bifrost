@@ -4,9 +4,17 @@ const DAY: u64 = 24 * HOUR;
 const HOUR: u64 = 60 * MINUTE;
 const MINUTE: u64 = 60;
 
-/// The seconds in `text`: whole numbers, each with its unit out of d, h, m and s.
+/// The seconds of `ever`. Nothing is longer, so a limit takes it like any other length, and a lease
+/// of it ends at the end of time.
+pub const EVER: u64 = u64::MAX;
+
+/// The seconds in `text`: whole numbers, each with its unit out of d, h, m and s, or `ever`.
 pub fn parse(text: &str) -> Result<u64, String> {
-    let wrong = || format!("{text:?} is no length of time. write it like 6h, 90m, 2d or 1h30m");
+    let wrong =
+        || format!("{text:?} is no length of time. write it like 6h, 90m, 2d or 1h30m, or ever");
+    if text == "ever" {
+        return Ok(EVER);
+    }
     let mut total: u64 = 0;
     let mut rest = text;
     while !rest.is_empty() {
@@ -33,6 +41,9 @@ pub fn parse(text: &str) -> Result<u64, String> {
 
 /// `seconds` in full, like `1h30m`. Days stay hours, as in `48h`.
 pub fn exact(seconds: u64) -> String {
+    if seconds == EVER {
+        return "ever".to_owned();
+    }
     let parts = [
         (seconds / HOUR, 'h'),
         (seconds % HOUR / MINUTE, 'm'),
@@ -52,7 +63,7 @@ pub fn exact(seconds: u64) -> String {
 /// The time left, as precise as it matters: `47h`, `5h52m`, `3m`, `40s`.
 pub fn left(seconds: u64) -> String {
     exact(match seconds {
-        0..MINUTE => seconds,
+        EVER | 0..MINUTE => seconds,
         MINUTE..HOUR => seconds / MINUTE * MINUTE,
         _ if seconds < 10 * HOUR => seconds / MINUTE * MINUTE,
         _ => seconds / HOUR * HOUR,
@@ -72,6 +83,7 @@ mod tests {
             ("1h30m", 5_400),
             ("2s", 2),
             ("0h", 0),
+            ("ever", EVER),
         ] {
             assert_eq!(parse(text), Ok(seconds), "{text}");
         }
@@ -88,6 +100,8 @@ mod tests {
             "6 h",
             "1.5h",
             "6h30",
+            "ever6h",
+            "for ever",
             "6é",
             "99999999999999999999h",
             "999999999999999999d",
@@ -108,6 +122,7 @@ mod tests {
             (200, "3m"),
             (40, "40s"),
             (0, "0s"),
+            (EVER, "ever"),
         ] {
             assert_eq!(left(seconds), text);
         }
@@ -118,5 +133,6 @@ mod tests {
         assert_eq!(exact(172_800), "48h");
         assert_eq!(exact(5_400), "1h30m");
         assert_eq!(exact(2), "2s");
+        assert_eq!(exact(EVER), "ever");
     }
 }
