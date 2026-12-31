@@ -25,15 +25,24 @@ const BLOCK: u16 = 32;
 const FIRST: u16 = 20_000;
 const BLOCKS: u16 = 370;
 
-fn block() -> u16 {
+/// The first port of a block, which is this test's as long as the lock on its file is held. Other
+/// tests may run beside this one, in this process and in others.
+///
+/// Nothing listens on a port to find out whether it is free: a process that another test starts at
+/// that moment has a copy of the listener, and answers there until it runs its own program.
+pub fn block() -> (u16, File) {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    // test runs beside this one start elsewhere
+    let locks = std::env::temp_dir().join("bifrost-test-ports");
+    std::fs::create_dir_all(&locks).unwrap();
     let offset = (std::process::id() % u32::from(BLOCKS)) as u16;
     loop {
         let index = (offset + NEXT.fetch_add(1, Ordering::Relaxed)) % BLOCKS;
         let first = FIRST + index * BLOCK;
-        if (first..first + BLOCK).all(|port| TcpListener::bind(("127.0.0.1", port)).is_ok()) {
-            return first;
+        let lock = File::create(locks.join(first.to_string())).unwrap();
+        if lock.try_lock().is_ok()
+            && (first..first + BLOCK).all(|port| TcpStream::connect(("127.0.0.1", port)).is_err())
+        {
+            return (first, lock);
         }
     }
 }
@@ -59,6 +68,7 @@ pub struct World {
     pub more: Vec<String>,
     keeper: Option<Child>,
     dir: TempDir,
+    _ports: File,
 }
 
 impl World {
@@ -73,7 +83,7 @@ impl World {
 
     pub fn with(more: &[&str], upstreamer: PathBuf) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let first = block();
+        let (first, ports) = block();
         let mut world = Self {
             tailscaled: Tailscaled::start(&dir.path().join("tailscaled")),
             api: SocketAddr::from(([127, 0, 0, 1], first)),
@@ -82,6 +92,7 @@ impl World {
             more: more.iter().map(|text| (*text).to_owned()).collect(),
             keeper: None,
             dir,
+            _ports: ports,
         };
         world.relay_ports(first + 2, first + BLOCK - 1);
         world.start_keeper();
