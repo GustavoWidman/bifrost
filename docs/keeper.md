@@ -112,7 +112,7 @@ a lower maximum counts for what is asked from then on. bridges that are open kee
 
 the keeper asks tailscale on its own machine who is behind each connection, and compares the answer with `--allow`. an entry is a tag (`tag:fleet`) or a login (`you@example.com`). a machine with a tag has no login, so it's let in by its tag or not at all.
 
-whoever is let in sees every bridge and may extend or close it. a machine opens only its own ports, because the keeper takes the address from the connection and never from the request.
+whoever is let in sees every bridge and what it leads to, a port or the path of a folder, and may extend or close it. a machine opens only what's its own, because the keeper takes the address from the connection and never from the request.
 
 a web page can't use your browser to open a bridge. the keeper takes nothing but json, sends no cors headers, and answers only to an ip address or a full name under `.ts.net` as its host.
 
