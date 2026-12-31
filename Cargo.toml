@@ -1,8 +1,8 @@
 [package]
 name = "bifrost"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
-description = "A public address for a port on your machine, for two days at most"
+description = "A public address for a port on your machine, which goes away by itself"
 license = "MIT"
 repository = "https://github.com/GustavoWidman/bifrost"
 
