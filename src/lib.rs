@@ -15,6 +15,7 @@ pub mod keeper;
 pub mod ledger;
 pub mod name;
 pub mod password;
+pub mod program;
 pub mod proxy;
 mod random;
 pub mod range;

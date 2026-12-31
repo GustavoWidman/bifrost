@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::Shell;
@@ -19,6 +20,7 @@ use crate::door;
 use crate::files::Files;
 use crate::ledger::{HostHeader, Limit, NEVER, Place};
 use crate::name::{Name, Zone, Zones};
+use crate::program::{self, plain};
 use crate::range::Range;
 use crate::relay::{self, Ended, Order};
 use crate::server::{self, Options};
@@ -75,6 +77,8 @@ enum Command {
     Completions { shell: Shell },
     #[command(name = relay::COMMAND, hide = true)]
     Relay { order: String },
+    #[command(name = program::WATCHER, hide = true)]
+    Watcher { grace: u64 },
 }
 
 #[derive(Args)]
@@ -186,6 +190,7 @@ pub fn main() -> ExitCode {
             Ok(())
         }
         Command::Relay { order } => relay::run(&order),
+        Command::Watcher { grace } => program::watch(Duration::from_millis(grace)),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -488,20 +493,11 @@ fn crossed(crossing: &api::Crossing, zone: &TimeZone) -> String {
         "{}  {}  {}  {}  {took}  {}",
         at.strftime("%H:%M:%S"),
         crossing.status,
+        // strangers choose what they ask for
         plain(&crossing.method),
         plain(&crossing.target),
         plain(&crossing.remote_ip),
     )
-}
-
-/// `text` with nothing in it that a terminal obeys, as strangers choose what they ask for.
-fn plain(text: &str) -> String {
-    text.chars()
-        .map(|letter| match letter.is_control() {
-            true => letter.escape_default().to_string(),
-            false => letter.to_string(),
-        })
-        .collect()
 }
 
 fn serve(told: Serve) -> Result<(), String> {
