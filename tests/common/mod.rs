@@ -189,6 +189,15 @@ impl World {
         self.get_as(host, "192.0.2.1", &[])
     }
 
+    /// The status a visitor gets within a second, if any.
+    pub fn status_soon(&self, host: &str) -> Option<u16> {
+        let request = format!(
+            "GET / HTTP/1.1\r\nHost: {host}\r\nX-Real-IP: 192.0.2.1\r\nConnection: close\r\n\r\n"
+        );
+        let answer = exchange_within(Duration::from_secs(1), self.proxy, &request);
+        answer.ok().map(|answer| answer.status)
+    }
+
     /// A request by a visitor at `ip`, with more header lines.
     pub fn get_as(&self, host: &str, ip: &str, headers: &[&str]) -> Answer {
         self.ask_as(host, ip, "GET /page", headers, "")
@@ -320,8 +329,12 @@ impl Answer {
 
 /// Sends `request` and reads until the other side closes.
 pub fn exchange(to: SocketAddr, request: &str) -> std::io::Result<Answer> {
+    exchange_within(Duration::from_secs(30), to, request)
+}
+
+fn exchange_within(patience: Duration, to: SocketAddr, request: &str) -> std::io::Result<Answer> {
     let mut stream = TcpStream::connect(to)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    stream.set_read_timeout(Some(patience))?;
     stream.write_all(request.as_bytes())?;
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer)?;

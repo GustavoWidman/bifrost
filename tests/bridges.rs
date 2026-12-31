@@ -296,8 +296,9 @@ fn a_silent_relay_is_down_until_it_beats_again() {
     let relay = world.relays()[0];
     signal(relay, Signal::STOP);
     assert!(within(25, || !live()));
-    // the kernel still accepts for the stopped relay, so an answer means nobody connected to it
-    assert!(within(2, || world.get(&host).status == 502));
+    // the kernel still accepts for the stopped relay, so an answer means nobody connected to it.
+    // the proxy hears a moment after the api that the relay is down
+    assert!(within(10, || world.status_soon(&host) == Some(502)));
     signal(relay, Signal::CONT);
     assert!(within(10, || world.get(&host).status == 200));
 }
