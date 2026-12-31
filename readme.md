@@ -52,6 +52,9 @@ bifrost open 3000
 # a folder or a file, with no web server around it
 bifrost open ./dist
 
+# a server that bifrost starts, and stops with the bridge
+bifrost open 3000 -- npm run dev
+
 # a name and a time of your choice
 bifrost open 3000 --name docs --for 6h
 
@@ -100,6 +103,25 @@ bifrost open report.html
 bifrost answers for them by itself, so there's no port to pick and no process to stop later. it looks at the disk on every request, and a new build shows on the next reload.
 
 `/about` finds `about.html`, and a page that isn't there gets your `404.html`. names that start with a dot stay private, except for `.well-known`, and so do links that lead out of the folder. nobody gets a list of what's in it. bifrost won't open your whole home folder, however nicely you ask.
+
+### let it run the server
+
+a dev server that was started for a bridge is still there when the bridge is gone, and nobody remembers why. so have bifrost start it:
+
+```console
+$ bifrost open 3000 -- npm run dev
+https://quiet-otter-x7k2.preview.example.com
+open until mon 28 dec, 23:40. `bifrost close quiet-otter-x7k2` takes it down.
+the service runs until then, and is started again if it ends. its output is in /home/you/.local/state/bifrost/3000.log
+```
+
+it runs in the folder you're in, with `PORT=3000` set, and has a minute until port 3000 answers. if it doesn't, you get the last lines it said and no address.
+
+when the server dies, visitors read that the bridge is out, and bifrost starts it again after a second. the pause doubles with every death, up to a minute, and is short again once the server has lasted one. that also makes a restart easy. you kill it, bifrost does the rest.
+
+when the bridge ends, for whatever reason, the server gets a `SIGTERM` along with everything it started. ten seconds later comes the `SIGKILL`. `bifrost close` waits for that, and the port is free when it returns. if you opened the port under a second name, the server stays until that bridge ends too.
+
+the command has to stay in the foreground, so it's `docker compose up` without the `-d`. add `-t 3` to that, as compose gives each container ten seconds to stop and bifrost has no more than that for all of them. a program that detaches itself is gone from bifrost's sight, and stays. so does one that runs as somebody else, like with `sudo`, because bifrost may not stop it.
 
 ## who gets in
 
@@ -230,7 +252,7 @@ when a relay goes quiet, visitors read that the bridge is out. when it's back, s
 - **your service gets the password too.** it's in the cookie that comes with every request. it opens nothing but that one bridge, though maybe don't log your headers.
 - **a page on one bridge can't simply call another that has a password.** browsers leave the cookie out of such requests. if your frontend and its api are on two bridges, use one of the other flags for the api.
 - **a folder has no routes.** an app that draws its pages in the browser gets a 404 when somebody reloads one in the middle. copy `index.html` to `404.html`, and the app is what they get.
-- **a reboot ends the relay.** the bridge stays in the list, but it leads nowhere until you open the port or the folder again.
+- **a reboot ends the relay.** the server it ran goes too. the bridge stays in the list, but it leads nowhere until you open it again, the same way as before.
 
 ## releases
 
