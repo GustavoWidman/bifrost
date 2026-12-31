@@ -98,6 +98,16 @@ the password is asked for by the keeper. its upstreamer sends it every request t
 
 bridges with a password keep `/.bifrost` for the login. your service never sees a request for that path or anything below it.
 
+## how long a bridge may stay
+
+`--max`, or `services.bifrostd.maxLease`, is the longest lease the keeper gives out. it starts at `48h`, and takes lengths like `12h` or `7d`. a bridge that was opened without a time gets two days, or the maximum if that's shorter.
+
+`ever` takes the maximum away. then `bifrost open 3000 --for ever` and `bifrost extend docs --for ever` leave a bridge open until somebody closes it, through restarts of the keeper too. nobody has to ask you first, so only set it if the machines you let in may do that.
+
+opened or extended again without a time, a bridge never ends earlier than it would have, so one without an end keeps going without one. ask for a time to give it an end.
+
+a lower maximum counts for what is asked from then on. bridges that are open keep the end they have.
+
 ## who may open bridges
 
 the keeper asks tailscale on its own machine who is behind each connection, and compares the answer with `--allow`. an entry is a tag (`tag:fleet`) or a login (`you@example.com`). a machine with a tag has no login, so it's let in by its tag or not at all.
