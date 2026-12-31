@@ -1,6 +1,6 @@
 ---
 name: bifrost
-description: Make a port of this machine public at an https address for up to two days, with `bifrost open`. Use it to show someone a preview, a dev server, a dashboard or a report on another device, to open a local site on a phone, to receive a webhook, or whenever a task would call for cloudflared, ngrok, a Cloudflare tunnel or Tailscale Funnel.
+description: Make a port of this machine public at an https address, for two days or less, with `bifrost open`. Use it to show someone a preview, a dev server, a dashboard or a report on another device, to open a local site on a phone, to receive a webhook, or whenever a task would call for cloudflared, ngrok, a Cloudflare tunnel or Tailscale Funnel.
 ---
 
 # Bifrost
@@ -62,6 +62,9 @@ bifrost doctor                           # find the step that fails
 
 - Opening the same port again gives the same address with new time. That also brings a bridge back
   after this machine restarted.
+- A bridge gets two days when you don't say, which is enough. `--for ever` keeps one open until
+  it's closed. Use that only when the person you work for asks for a permanent bridge, never on
+  your own judgment. The keeper may refuse it, and then its owner has to allow it.
 - Close a bridge when the work is done. Don't close one you didn't open.
 - The page sees plain http from localhost. Build absolute links from `X-Forwarded-Host` and
   `X-Forwarded-Proto`, or use relative ones. A page that calls an api on another local port needs
