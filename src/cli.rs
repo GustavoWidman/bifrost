@@ -16,7 +16,7 @@ use crate::client::{Client, Failure};
 use crate::config::Config;
 use crate::doctor;
 use crate::door;
-use crate::ledger::{HostHeader, Limit};
+use crate::ledger::{HostHeader, Limit, NEVER};
 use crate::name::{Name, Zone, Zones};
 use crate::range::Range;
 use crate::relay::{self, Ended, Order};
@@ -25,7 +25,7 @@ use crate::service;
 use crate::span;
 use crate::whois::{self, Allow, Gate};
 
-/// Open a bridge from the internet to a port on this machine, for two days at most
+/// Open a bridge from the internet to a port on this machine, for two days unless you say
 #[derive(Parser)]
 #[command(name = "bifrost", version, arg_required_else_help = true)]
 struct Cli {
@@ -48,7 +48,8 @@ enum Command {
         /// Its name or its url
         #[arg(value_name = "NAME", value_parser = Name::from_address)]
         name: Name,
-        /// How long from now, like 6h, 90m, 2d or 1h30m; the longest there is without it
+        /// How long from now, like 6h, 90m, 2d or 1h30m, or ever; 48h without it, or less if the
+        /// keeper allows no more
         #[arg(long = "for", value_name = "TIME", value_parser = span::parse)]
         seconds: Option<u64>,
     },
@@ -82,7 +83,8 @@ struct Open {
     /// The name to open it under, instead of a random one
     #[arg(long)]
     name: Option<Name>,
-    /// How long, like 6h, 90m, 2d or 1h30m; the longest there is without it
+    /// How long, like 6h, 90m, 2d or 1h30m, or ever until it's closed; 48h without it, or less if
+    /// the keeper allows no more
     #[arg(long = "for", value_name = "TIME", value_parser = span::parse)]
     seconds: Option<u64>,
     /// Ask visitors for a password, which is made up and printed
@@ -132,7 +134,7 @@ struct Serve {
     /// A tag or a user whose machines are let in, like tag:fleet; repeat it for several
     #[arg(long, value_name = "TAG|USER", required = true)]
     allow: Vec<Allow>,
-    /// The longest a bridge may be open
+    /// The longest a bridge may be open, or ever to let one stay until it's closed
     #[arg(long, value_name = "TIME", default_value = "48h", value_parser = limit)]
     max: Limit,
     /// Where the bridges are written down
@@ -269,11 +271,11 @@ fn announce(opened: &api::Opened, client: &Client) {
             }
         }
     }
-    say(&format!(
-        "open until {}. `bifrost close {}` takes it down.",
-        clock(bridge.until),
-        bridge.name
-    ));
+    let close = format!("`bifrost close {}` takes it down", bridge.name);
+    say(&match bridge.until == NEVER {
+        true => format!("open until {close}."),
+        false => format!("open until {}. {close}.", clock(bridge.until)),
+    });
 }
 
 /// `at` in local time, like `mon 28 dec, 23:40`.
@@ -352,7 +354,10 @@ fn table(bridges: &[api::Bridge], machines: bool, now: Timestamp) -> Vec<String>
     let row = |cells: [&str; 6]| cells.map(str::to_owned);
     let mut rows = vec![row(["NAME", "MACHINE", "PORT", "LEFT", "WHO", "URL"])];
     rows.extend(bridges.iter().map(|bridge| {
-        let left = bridge.until.duration_since(now).as_secs();
+        let left = match bridge.until == NEVER {
+            true => span::EVER,
+            false => u64::try_from(bridge.until.duration_since(now).as_secs()).unwrap_or(0),
+        };
         let mut who = match &bridge.only {
             Some(only) => only.to_string(),
             None => "anyone".to_owned(),
@@ -368,7 +373,7 @@ fn table(bridges: &[api::Bridge], machines: bool, now: Timestamp) -> Vec<String>
             bridge.name.to_string(),
             bridge.node.clone(),
             bridge.port.to_string(),
-            span::left(u64::try_from(left).unwrap_or(0)),
+            span::left(left),
             who,
             format!("{}{gone}", bridge.url),
         ]
@@ -390,7 +395,10 @@ fn table(bridges: &[api::Bridge], machines: bool, now: Timestamp) -> Vec<String>
 
 fn extend(name: &Name, seconds: Option<u64>) -> Result<(), String> {
     let bridge = client()?.extend(name, seconds).map_err(said)?;
-    say(&format!("{name} is open until {}", clock(bridge.until)));
+    say(&match bridge.until == NEVER {
+        true => format!("{name} is open until it's closed"),
+        false => format!("{name} is open until {}", clock(bridge.until)),
+    });
     Ok(())
 }
 

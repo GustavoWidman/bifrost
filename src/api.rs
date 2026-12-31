@@ -26,6 +26,7 @@ pub struct Bridge {
     pub node: String,
     pub port: u16,
     pub opened: Timestamp,
+    /// When it closes by itself, or [`NEVER`](crate::ledger::NEVER).
     pub until: Timestamp,
     /// Whether its relay was heard of lately.
     pub live: bool,

@@ -26,6 +26,7 @@ pub struct Bridge {
     pub port: u16,
     pub far_end: FarEnd,
     pub opened: Timestamp,
+    /// When it closes by itself, or [`NEVER`].
     pub until: Timestamp,
     // both are asked for by name, as a file without one must not read as a bridge without it
     #[serde(deserialize_with = "Option::deserialize")]
@@ -55,30 +56,49 @@ pub enum HostHeader {
     Local,
 }
 
+/// The end of a bridge that stays open until somebody closes it. Every other end is before it, so
+/// that whatever compares ends needs no case for this one.
+pub const NEVER: Timestamp = Timestamp::MAX;
+
+/// How long a bridge stays open when nobody says, in seconds.
+pub const USUAL: u64 = 48 * 3600;
+
 /// The longest a bridge stays open without being asked for again, in seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit(pub u64);
 
 /// How long a bridge is to stay open, within the [`Limit`].
 #[derive(Clone, Copy, Debug)]
-pub struct Term(SignedDuration);
+pub enum Term {
+    /// As long as was asked for.
+    Asked(SignedDuration),
+    /// As long as bridges do when nobody says.
+    Usual(SignedDuration),
+}
 
 impl Limit {
-    /// The term `seconds` asks for, or the longest there is.
+    /// The term `seconds` asks for, or the usual one as far as the limit allows it.
     pub fn term(self, seconds: Option<u64>) -> Result<Term, Refused> {
-        match seconds.unwrap_or(self.0) {
-            0 => Err(Refused::NoTime { limit: self }),
-            seconds if seconds > self.0 => Err(Refused::TooLong { limit: self }),
-            seconds => Ok(Term(SignedDuration::from_secs(
-                i64::try_from(seconds).unwrap_or(i64::MAX),
-            ))),
+        let length =
+            |seconds| SignedDuration::from_secs(i64::try_from(seconds).unwrap_or(i64::MAX));
+        match seconds {
+            None => Ok(Term::Usual(length(USUAL.min(self.0)))),
+            Some(0) => Err(Refused::NoTime),
+            Some(seconds) if seconds > self.0 => Err(Refused::TooLong { limit: self }),
+            Some(seconds) => Ok(Term::Asked(length(seconds))),
         }
     }
 }
 
 impl Term {
-    fn until(self, now: Timestamp) -> Timestamp {
-        now.checked_add(self.0).unwrap_or(Timestamp::MAX)
+    /// The end of a lease that starts `now`, for a bridge that was to end at `before` if there was
+    /// one. Only a time that somebody asks for ends a bridge earlier than that.
+    fn until(self, now: Timestamp, before: Option<Timestamp>) -> Timestamp {
+        let end = |length| now.checked_add(length).unwrap_or(NEVER);
+        match self {
+            Self::Usual(length) => before.map_or(end(length), |before| before.max(end(length))),
+            Self::Asked(length) => end(length),
+        }
     }
 }
 
@@ -103,7 +123,7 @@ pub struct Ask {
 pub enum Refused {
     Taken { name: Name, node: String, port: u16 },
     TooLong { limit: Limit },
-    NoTime { limit: Limit },
+    NoTime,
     Unknown(Name),
 }
 
@@ -117,14 +137,11 @@ impl fmt::Display for Refused {
             ),
             Self::TooLong { limit } => write!(
                 f,
-                "a bridge stays open for {} at most. ask for that or less",
+                "a bridge stays open for {} at most. ask for that or less, or raise the keeper's \
+                 --max",
                 span::exact(limit.0)
             ),
-            Self::NoTime { limit } => write!(
-                f,
-                "a bridge can't be open for no time at all. ask for up to {}",
-                span::exact(limit.0)
-            ),
+            Self::NoTime => f.write_str("a bridge can't be open for no time at all"),
             Self::Unknown(name) => write!(
                 f,
                 "no bridge is called {name}. `bifrost ls --all` lists the ones there are"
@@ -195,7 +212,9 @@ impl Ledger {
         now: Timestamp,
     ) -> Result<&Bridge, Refused> {
         let found = self.found(&ask.node, ask.port, ask.name.as_ref()).cloned();
-        let until = ask.term.until(now);
+        let until = ask
+            .term
+            .until(now, found.as_ref().map(|bridge| bridge.until));
         let bridge = match found {
             Some(bridge) => {
                 let keeps = alive.is_some_and(|alive| bridge.far_end == FarEnd::Relay(alive));
@@ -271,7 +290,7 @@ impl Ledger {
             .0
             .get_mut(name)
             .ok_or_else(|| Refused::Unknown(name.clone()))?;
-        bridge.until = term.until(now);
+        bridge.until = term.until(now, Some(bridge.until));
         Ok(bridge)
     }
 
@@ -617,12 +636,65 @@ mod tests {
     }
 
     #[test]
-    fn a_term_over_the_limit_or_of_nothing_is_refused_and_names_the_limit() {
-        for seconds in [0, 48 * 3600 + 1, u64::MAX] {
+    fn a_term_over_the_limit_is_refused_and_names_the_limit() {
+        for seconds in [48 * 3600 + 1, span::EVER] {
             let refused = LIMIT.term(Some(seconds)).unwrap_err().to_string();
             assert!(refused.contains("48h"), "{refused}");
         }
         assert!(LIMIT.term(Some(48 * 3600)).is_ok());
+        for limit in [LIMIT, Limit(span::EVER)] {
+            assert_eq!(limit.term(Some(0)).unwrap_err(), Refused::NoTime);
+        }
+    }
+
+    #[test]
+    fn without_a_time_a_term_is_the_usual_one_or_the_limit_if_that_is_shorter() {
+        for (limit, seconds) in [(span::EVER, 48 * 3600), (7 * 86_400, 48 * 3600), (60, 60)] {
+            let until = Limit(limit).term(None).unwrap().until(at(0), None);
+            assert_eq!(until, at(seconds));
+        }
+    }
+
+    #[test]
+    fn without_a_time_no_bridge_ends_earlier_than_before() {
+        let (week, usual) = (Limit(7 * 86_400), Limit(7 * 86_400).term(None).unwrap());
+        let before = Some(at(7 * 86_400));
+        assert_eq!(usual.until(at(0), before), at(7 * 86_400));
+        assert_eq!(usual.until(at(6 * 86_400), before), at(8 * 86_400));
+        let hour = week.term(Some(3600)).unwrap();
+        assert_eq!(hour.until(at(0), before), at(3600));
+    }
+
+    #[test]
+    fn a_bridge_for_ever_ends_when_it_is_closed() {
+        let mut ledger = Ledger::default();
+        let ever = Limit(span::EVER).term(Some(span::EVER)).unwrap();
+        let stays = Ask {
+            term: ever,
+            ..ask("laptop", 3000, relay(2, 1))
+        };
+        let one = name("one");
+        assert_eq!(open(&mut ledger, stays, "one", at(0)).until, NEVER);
+        ledger.expire(at(100 * 365 * 86_400));
+        let beat = ledger.beat(&one, relay(2, 1), at(100 * 365 * 86_400));
+        assert_eq!(beat, Some(NEVER));
+
+        let json = serde_json::to_string(&ledger).unwrap();
+        assert_eq!(serde_json::from_str::<Ledger>(&json).unwrap(), ledger);
+
+        // it stays when it is opened or extended again, unless somebody asks for a time
+        let usual = Limit(span::EVER).term(None).unwrap();
+        let again = Ask {
+            term: usual,
+            ..ask("laptop", 3000, relay(2, 1))
+        };
+        assert_eq!(open(&mut ledger, again, "two", at(0)).until, NEVER);
+        assert_eq!(ledger.extend(&one, usual, at(0)).unwrap().until, NEVER);
+        let hour = LIMIT.term(Some(3600)).unwrap();
+        assert_eq!(ledger.extend(&one, hour, at(0)).unwrap().until, at(3600));
+        assert_eq!(ledger.extend(&one, ever, at(0)).unwrap().until, NEVER);
+        ledger.close(&one).unwrap();
+        assert_eq!(ledger.beat(&one, relay(2, 1), at(1)), None);
     }
 
     #[test]
