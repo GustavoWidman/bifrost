@@ -32,7 +32,7 @@ flowchart LR
   a["<b>a browser</b><br>anywhere"] -- https --> b["<b>your proxy</b><br>holds the wildcard<br>certificate"]
   b --> c["<b>the keeper</b><br>knows which name<br>leads where"]
   c -- tailnet --> d["<b>a relay</b><br>on the machine that<br>opened the bridge"]
-  d --> e["<b>localhost:3000</b>"]
+  d --> e["<b>localhost:3000</b><br>or a folder"]
 ```
 
 named after the bridge between the worlds, which heimdall opens for people he knows and shuts behind them. this one mostly carries vite.
@@ -48,6 +48,9 @@ so a bridge is a lease. nobody has to remember to clean up, because it ends by i
 ```bash
 # port 3000, under a random name, for two days
 bifrost open 3000
+
+# a folder or a file, with no web server around it
+bifrost open ./dist
 
 # a name and a time of your choice
 bifrost open 3000 --name docs --for 6h
@@ -68,9 +71,9 @@ bifrost doctor
 the address is all that `open` writes to stdout, so `url=$(bifrost open 3000)` does what you hope. `ls` looks like this:
 
 ```text
-NAME              PORT  LEFT   WHO                URL
-docs              3000  5h52m  tailnet, password  https://docs.tail.preview.example.com
-quiet-otter-x7k2  5173  47h    anyone             https://quiet-otter-x7k2.preview.example.com
+NAME              TO           LEFT   WHO                URL
+docs              ~/docs/dist  5h52m  tailnet, password  https://docs.tail.preview.example.com
+quiet-otter-x7k2  5173         47h    anyone             https://quiet-otter-x7k2.preview.example.com
 ```
 
 open the same port again and you get the same address with new time. that's also how you bring a bridge back after a reboot.
@@ -84,6 +87,19 @@ bifrost open 3000 --for ever
 that's the one kind you have to remember. `bifrost ls` helps.
 
 some dev servers only talk to `localhost` and turn every other name away. bifrost asks yours before it opens, and if it's one of those, it gets the `Host` it wants. websockets work, so hot reload does too.
+
+### a folder is enough
+
+a built site is files in a folder, and those need no web server:
+
+```bash
+bifrost open ./dist
+bifrost open report.html
+```
+
+bifrost answers for them by itself, so there's no port to pick and no process to stop later. it looks at the disk on every request, and a new build shows on the next reload.
+
+`/about` finds `about.html`, and a page that isn't there gets your `404.html`. names that start with a dot stay private, except for `.well-known`, and so do links that lead out of the folder. nobody gets a list of what's in it. bifrost won't open your whole home folder, however nicely you ask.
 
 ## who gets in
 
@@ -193,7 +209,7 @@ then `bifrost doctor` checks each step between the internet and the machine you 
 
 ## how it works
 
-`bifrost open` starts a small process, the relay, and lets go of it. the relay listens on the machine's tailnet address, on a port from 45740 to 45839, takes connections from the keeper alone, and passes the bytes on to localhost. it tells the keeper every five seconds that it's still there, and it exits when its bridge ends.
+`bifrost open` starts a small process, the relay, and lets go of it. the relay listens on the machine's tailnet address, on a port from 45740 to 45839, takes connections from the keeper alone, and passes the bytes on to localhost or answers with your files. it tells the keeper every five seconds that it's still there, and it exits when its bridge ends.
 
 the keeper asks tailscale who is calling, so there are no accounts and no tokens. it writes its bridges down as the routes of an upstreamer it runs itself, next to the proxy you already have. opening a bridge never touches your proxy's config, and the worst thing bifrost can break is bifrost.
 
@@ -213,7 +229,8 @@ when a relay goes quiet, visitors read that the bridge is out. when it's back, s
 - **`--lan` means the router's public address.** some providers put many homes behind one of those. then your lan is bigger than you think, and `--password` helps.
 - **your service gets the password too.** it's in the cookie that comes with every request. it opens nothing but that one bridge, though maybe don't log your headers.
 - **a page on one bridge can't simply call another that has a password.** browsers leave the cookie out of such requests. if your frontend and its api are on two bridges, use one of the other flags for the api.
-- **a reboot ends the relay.** the bridge stays in the list, but it leads nowhere until you open the port again.
+- **a folder has no routes.** an app that draws its pages in the browser gets a 404 when somebody reloads one in the middle. copy `index.html` to `404.html`, and the app is what they get.
+- **a reboot ends the relay.** the bridge stays in the list, but it leads nowhere until you open the port or the folder again.
 
 ## releases
 
