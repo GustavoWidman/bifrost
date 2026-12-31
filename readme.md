@@ -73,7 +73,15 @@ docs              3000  5h52m  tailnet, password  https://docs.tail.preview.exam
 quiet-otter-x7k2  5173  47h    anyone             https://quiet-otter-x7k2.preview.example.com
 ```
 
-open the same port again and you get the same address with new time. that's also how you bring a bridge back after a reboot. two days is the longest a bridge gets, and the keeper's owner can make that shorter.
+open the same port again and you get the same address with new time. that's also how you bring a bridge back after a reboot.
+
+two days is what a bridge gets when you don't say, and the most the keeper gives out. its owner can change the second part. with `maxLease = "ever"` there, this one stays until you close it:
+
+```bash
+bifrost open 3000 --for ever
+```
+
+that's the one kind you have to remember. `bifrost ls` helps.
 
 some dev servers only talk to `localhost` and turn every other name away. bifrost asks yours before it opens, and if it's one of those, it gets the `Host` it wants. websockets work, so hot reload does too.
 
@@ -234,4 +242,4 @@ the vm test has three machines: a server with the keeper, a laptop with its fire
 
 ---
 
-close your bridges behind you. or don't, they do it themselves.
+close your bridges behind you. or don't, most of them do it themselves.

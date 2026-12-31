@@ -88,8 +88,12 @@ in
     maxLease = mkOption {
       type = types.str;
       default = "48h";
-      example = "12h";
-      description = "How long a bridge may stay open, and how long it does when nobody says.";
+      example = "ever";
+      description = ''
+        The longest a bridge may stay open, like `12h` or `7d`. With `ever`, a machine may open
+        one that stays until it's closed. A bridge that is opened without a time gets two days,
+        or this if it's shorter.
+      '';
     };
   };
 
