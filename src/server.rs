@@ -26,7 +26,7 @@ use crate::api;
 use crate::config::Ports;
 use crate::door;
 use crate::keeper::{self, Fault, Keeper, Settings};
-use crate::ledger::{Ask, Limit, NEVER, Refused};
+use crate::ledger::{Ask, Limit, NEVER, Place, Refused};
 use crate::name::{Name, Zones};
 use crate::password;
 use crate::proxy::Upstreamer;
@@ -392,7 +392,7 @@ async fn open(
     let limit = app.keeper.settings.limit;
     let term = limit.term(order.seconds);
     let term = term.map_err(|refused| caller.refused(refused.into()))?;
-    if order.port == 0 {
+    if order.place == Place::Port(0) {
         let error = "a service can't listen on port 0";
         return Err(Refusal::new(StatusCode::BAD_REQUEST, error));
     }
@@ -414,7 +414,7 @@ async fn open(
     let (password, hash) = minted.unzip();
     let ask = Ask {
         node: caller.node.clone(),
-        port: order.port,
+        place: order.place,
         relay: caller.relay(order.relay)?,
         name: order.name,
         term,
@@ -425,10 +425,10 @@ async fn open(
     let opened = app.keeper.open(ask).await;
     let (bridge, kept_relay) = opened.map_err(|fault| caller.refused(fault))?;
     eprintln!(
-        "bifrost: {} opened {} to its port {} until {}",
+        "bifrost: {} opened {} to its {} until {}",
         caller.node,
         bridge.name,
-        bridge.port,
+        bridge.place,
         end(bridge.until)
     );
     Ok(Json(api::Opened {

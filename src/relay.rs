@@ -1,6 +1,9 @@
-//! The near end of a bridge: takes the proxy's connections on this machine's tailnet address and
-//! carries them to a port of its loopback. It lives as long as the bridge.
+//! The near end of a bridge: takes the proxy's connections on this machine's tailnet address, and
+//! carries them to a port of its loopback or answers them with files. It lives as long as the
+//! bridge.
 
+use std::convert::Infallible;
+use std::future::pending;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{
     IpAddr, SocketAddr, TcpListener as StdListener, TcpStream as StdStream, ToSocketAddrs,
@@ -8,8 +11,10 @@ use std::net::{
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use axum::serve::Listener;
 use futures_util::FutureExt;
 use jiff::Timestamp;
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use serde::{Deserialize, Serialize};
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
@@ -19,7 +24,8 @@ use tokio::time::{sleep, timeout};
 use crate::api;
 use crate::client::{CONNECT, Client, Failure};
 use crate::config::{KeeperUrl, Ports};
-use crate::ledger::HostHeader;
+use crate::files;
+use crate::ledger::{HostHeader, Place};
 use crate::name::Name;
 use crate::random;
 use crate::service::LOOPBACK;
@@ -38,8 +44,7 @@ pub const COMMAND: &str = "relay";
 pub struct Order {
     pub keeper: KeeperUrl,
     pub ports: Ports,
-    /// The service's port.
-    pub port: u16,
+    pub place: Place,
     pub name: Option<Name>,
     pub seconds: Option<u64>,
     pub password: bool,
@@ -106,13 +111,26 @@ pub fn listen(ip: IpAddr, ports: Ports) -> Result<StdListener, String> {
 
 /// A relay at work for a bridge.
 pub struct Relay {
+    arrivals: Arrivals,
+    lease: Lease,
+    place: Place,
+}
+
+/// The connections that come over the bridge.
+struct Arrivals {
     listener: TcpListener,
+    /// The one machine they come from.
+    keeper: IpAddr,
+}
+
+/// The time a relay has for its bridge.
+struct Lease {
     /// Speaks to the keeper by the address the relay found it at, so that the keeper sees the
     /// same address of this machine each time.
     client: Client,
-    keeper: IpAddr,
     name: Name,
-    port: u16,
+    /// The port the relay listens on.
+    relay: u16,
     until: Timestamp,
 }
 
@@ -133,7 +151,7 @@ pub async fn open(order: Order) -> Result<(api::Opened, Option<Relay>), String> 
 
     let client = Client::new(format!("http://{}", path.keeper));
     let ask = api::Open {
-        port: order.port,
+        place: order.place.clone(),
         relay: port,
         name: order.name,
         seconds: order.seconds,
@@ -158,12 +176,17 @@ pub async fn open(order: Order) -> Result<(api::Opened, Option<Relay>), String> 
 
     let opened = opened.map_err(|failure| failure.to_string())?;
     let relay = (!opened.kept_relay).then(|| Relay {
-        listener,
-        client,
-        keeper: path.keeper.ip(),
-        name: opened.bridge.name.clone(),
-        port: order.port,
-        until: opened.bridge.until,
+        arrivals: Arrivals {
+            listener,
+            keeper: path.keeper.ip(),
+        },
+        lease: Lease {
+            client,
+            name: opened.bridge.name.clone(),
+            relay: port,
+            until: opened.bridge.until,
+        },
+        place: order.place,
     });
     Ok((opened, relay))
 }
@@ -172,17 +195,17 @@ impl Relay {
     /// Carries connections until the bridge ends, and cuts the ones still open then.
     pub async fn hold(self) -> Ended {
         tokio::select! {
-            ended = self.lease() => ended,
-            never = self.serve() => match never {},
+            ended = self.lease.ended() => ended,
+            never = serve(self.arrivals, self.place) => match never {},
         }
     }
+}
 
+impl Lease {
     /// Asks the keeper every few seconds whether the bridge is still this relay's. A keeper that
     /// is away is asked until the lease it last gave is over; one that answers has the last word.
-    async fn lease(&self) -> Ended {
-        let Ok(relay) = self.listener.local_addr() else {
-            return Ended::Closed;
-        };
+    async fn ended(&self) -> Ended {
+        let relay = self.relay;
         let mut until = self.until;
         loop {
             // when this clock has the lease over, the keeper may have started it over, or have
@@ -193,7 +216,7 @@ impl Relay {
             })
             .await;
             let (client, name) = (self.client.clone(), self.name.clone());
-            let beat = blocking(move || client.beat(&name, relay.port()));
+            let beat = blocking(move || client.beat(&name, relay));
             match timeout(left(until).max(LAST_CALL), beat).await {
                 Ok(Ok(Ok(Some(renewed)))) => until = renewed,
                 Ok(Ok(Ok(None))) if !left(until).is_zero() => return Ended::Closed,
@@ -202,21 +225,50 @@ impl Relay {
             }
         }
     }
+}
 
-    async fn serve(&self) -> std::convert::Infallible {
-        let mut crossings = JoinSet::new();
+impl Listener for Arrivals {
+    type Io = TcpStream;
+    type Addr = SocketAddr;
+
+    /// The next connection of the keeper's machine. Others are dropped.
+    async fn accept(&mut self) -> (TcpStream, SocketAddr) {
         loop {
-            tokio::select! {
-                accepted = self.listener.accept() => match accepted {
-                    Ok((stream, peer)) if peer.ip().to_canonical() == self.keeper.to_canonical() => {
-                        crossings.spawn(cross(stream, self.port));
-                    }
-                    Ok(_) => {}
-                    // most likely out of file descriptors, which connections that end give back
-                    Err(_) => sleep(Duration::from_millis(100)).await,
-                },
-                Some(_) = crossings.join_next() => {}
+            match self.listener.accept().await {
+                Ok((stream, peer)) if peer.ip().to_canonical() == self.keeper.to_canonical() => {
+                    let _ = stream.set_nodelay(true);
+                    return (stream, peer);
+                }
+                Ok(_) => {}
+                // most likely out of file descriptors, which connections that end give back
+                Err(_) => sleep(Duration::from_millis(100)).await,
             }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+/// Brings whoever arrives to `place`.
+async fn serve(mut arrivals: Arrivals, place: Place) -> Infallible {
+    match place {
+        Place::Port(port) => {
+            let mut crossings = JoinSet::new();
+            loop {
+                tokio::select! {
+                    (stream, _) = arrivals.accept() => {
+                        crossings.spawn(cross(stream, port));
+                    }
+                    Some(_) = crossings.join_next() => {}
+                }
+            }
+        }
+        Place::Files(files) => {
+            // it has no end, and its result says nothing
+            let _ = axum::serve(arrivals, files::router(files)).await;
+            pending().await
         }
     }
 }
@@ -244,7 +296,6 @@ fn left(until: Timestamp) -> Duration {
 async fn cross(mut far: TcpStream, port: u16) {
     for ip in LOOPBACK {
         if let Ok(mut near) = TcpStream::connect((ip, port)).await {
-            let _ = far.set_nodelay(true);
             let _ = near.set_nodelay(true);
             let _ = copy_bidirectional(&mut far, &mut near).await;
             return;
@@ -311,10 +362,23 @@ fn keep_from_children() {
     }
 }
 
+/// Raises how many files this process may have open, as far as it may do so itself. Each visitor
+/// takes two, and some systems start a process with no more than 256.
+fn open_more_files() {
+    const FILES: u64 = 10_240;
+    let limit = getrlimit(Resource::Nofile);
+    let more = limit.maximum.map_or(FILES, |most| most.min(FILES));
+    if limit.current.is_some_and(|files| files < more) {
+        let current = Some(more);
+        let _ = setrlimit(Resource::Nofile, Rlimit { current, ..limit });
+    }
+}
+
 /// Runs as the detached relay that [`detach`] starts, until the bridge ends.
 pub fn run(order: &str) -> Result<(), String> {
     // a session of its own, so that neither the terminal nor its shell takes the relay with it
     let _ = rustix::process::setsid();
+    open_more_files();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -337,8 +401,8 @@ pub fn run(order: &str) -> Result<(), String> {
         };
         if told.is_err() {
             // nobody heard the address, so nobody knows that the port is public
-            let (client, name) = (relay.client.clone(), relay.name.clone());
-            drop(relay);
+            let Lease { client, name, .. } = relay.lease;
+            drop(relay.arrivals);
             return match blocking(move || client.close(&name)).await? {
                 Ok(()) => Ok(()),
                 Err(failure) => Err(failure.to_string()),

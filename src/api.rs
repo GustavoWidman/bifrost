@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::ledger::HostHeader;
+use crate::ledger::{HostHeader, Place};
 use crate::name::Name;
 use crate::range::Range;
 
@@ -24,7 +24,8 @@ pub struct Bridge {
     pub name: Name,
     pub url: String,
     pub node: String,
-    pub port: u16,
+    #[serde(flatten)]
+    pub place: Place,
     pub opened: Timestamp,
     /// When it closes by itself, or [`NEVER`](crate::ledger::NEVER).
     pub until: Timestamp,
@@ -50,7 +51,8 @@ pub struct About {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Open {
-    pub port: u16,
+    #[serde(flatten)]
+    pub place: Place,
     /// The port the caller's relay listens on.
     pub relay: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]

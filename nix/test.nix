@@ -199,6 +199,12 @@ in
         assert status("docs") == "404"
         laptop.wait_until_fails(RELAYS, timeout=timedelta(seconds=15))
 
+    with subtest("a folder becomes public without a service"):
+        laptop.succeed("mkdir /root/site && echo 'nobody serves this' > /root/site/index.html")
+        laptop.succeed("bifrost open /root/site --name docs")
+        assert "nobody serves this" in visitor.succeed("curl -ksf https://docs.${zone}/")
+        laptop.succeed("bifrost close docs")
+
     with subtest("a lease runs out by itself"):
         laptop.succeed("bifrost open 4317 --name plantao --for 3s")
         visitor.wait_until_succeeds(

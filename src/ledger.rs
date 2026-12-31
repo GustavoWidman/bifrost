@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::files::Files;
 use crate::name::Name;
 use crate::password::PasswordHash;
 use crate::range::Range;
@@ -16,14 +17,14 @@ use crate::span;
 /// How long a relay may stay silent before its bridge counts as down.
 pub const SILENCE: SignedDuration = SignedDuration::from_secs(20);
 
-/// A public name that leads to one port of one machine until a time.
+/// A public name that leads to one place on one machine until a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bridge {
     pub name: Name,
     /// The machine that opened it, the first label of its tailnet name.
     pub node: String,
-    /// The service's port on that machine.
-    pub port: u16,
+    #[serde(flatten)]
+    pub place: Place,
     pub far_end: FarEnd,
     pub opened: Timestamp,
     /// When it closes by itself, or [`NEVER`].
@@ -35,6 +36,26 @@ pub struct Bridge {
     /// Who may cross, or nothing for everyone.
     #[serde(deserialize_with = "Option::deserialize")]
     pub only: Option<Rule>,
+}
+
+/// What a bridge leads to on the machine that opened it. As JSON it is a field of the bridge,
+/// `"port": 3000` or `"files": "/srv/site"`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    /// A service that listens there.
+    Port(u16),
+    /// Files that the relay serves itself.
+    Files(Files),
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Port(port) => write!(f, "port {port}"),
+            Self::Files(files) => files.fmt(f),
+        }
+    }
 }
 
 /// Where the proxy connects for a bridge.
@@ -106,7 +127,7 @@ impl Term {
 #[derive(Clone, Debug)]
 pub struct Ask {
     pub node: String,
-    pub port: u16,
+    pub place: Place,
     /// The relay the machine started for it.
     pub relay: SocketAddr,
     pub name: Option<Name>,
@@ -121,8 +142,14 @@ pub struct Ask {
 /// Why the ledger stays as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
-    Taken { name: Name, node: String, port: u16 },
-    TooLong { limit: Limit },
+    Taken {
+        name: Name,
+        node: String,
+        place: Place,
+    },
+    TooLong {
+        limit: Limit,
+    },
     NoTime,
     Unknown(Name),
 }
@@ -130,9 +157,9 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Taken { name, node, port } => write!(
+            Self::Taken { name, node, place } => write!(
                 f,
-                "{name} already leads to port {port} of {node}. pick another name, or take that \
+                "{name} already leads to {place} of {node}. pick another name, or take that \
                  bridge down with `bifrost close {name}`"
             ),
             Self::TooLong { limit } => write!(
@@ -192,16 +219,16 @@ impl Ledger {
         self.0.get(name)
     }
 
-    /// The bridge that `node` gets when it opens `port`, under `name` if it asks for one. Out of
+    /// The bridge that `node` gets when it opens `place`, under `name` if it asks for one. Out of
     /// several it is the one opened last.
-    pub fn found(&self, node: &str, port: u16, name: Option<&Name>) -> Option<&Bridge> {
+    pub fn found(&self, node: &str, place: &Place, name: Option<&Name>) -> Option<&Bridge> {
         self.bridges()
-            .filter(|bridge| bridge.node == node && bridge.port == port)
+            .filter(|bridge| bridge.node == node && bridge.place == *place)
             .filter(|bridge| name.is_none_or(|name| *name == bridge.name))
             .max_by_key(|bridge| bridge.opened)
     }
 
-    /// Opens a bridge, or starts the lease over of the one the machine has for the port. A new
+    /// Opens a bridge, or starts the lease over of the one the machine has for the place. A new
     /// one is called `spare` unless the ask has a name. `alive` is a relay that was just reached:
     /// a bridge that has it keeps it.
     pub fn open(
@@ -211,7 +238,9 @@ impl Ledger {
         alive: Option<SocketAddr>,
         now: Timestamp,
     ) -> Result<&Bridge, Refused> {
-        let found = self.found(&ask.node, ask.port, ask.name.as_ref()).cloned();
+        let found = self
+            .found(&ask.node, &ask.place, ask.name.as_ref())
+            .cloned();
         let until = ask
             .term
             .until(now, found.as_ref().map(|bridge| bridge.until));
@@ -233,7 +262,7 @@ impl Ledger {
             None => Bridge {
                 name: ask.name.unwrap_or(spare),
                 node: ask.node,
-                port: ask.port,
+                place: ask.place,
                 far_end: FarEnd::Relay(ask.relay),
                 opened: now,
                 until,
@@ -243,12 +272,12 @@ impl Ledger {
             },
         };
         if let Some(taken) = self.0.get(&bridge.name)
-            && (&taken.node, taken.port) != (&bridge.node, bridge.port)
+            && (&taken.node, &taken.place) != (&bridge.node, &bridge.place)
         {
             return Err(Refused::Taken {
                 name: taken.name.clone(),
                 node: taken.node.clone(),
-                port: taken.port,
+                place: taken.place.clone(),
             });
         }
         // whoever had the address before is gone from it, and its name must not lead to this
@@ -374,7 +403,7 @@ mod tests {
     fn ask(node: &str, port: u16, relay: SocketAddr) -> Ask {
         Ask {
             node: node.to_owned(),
-            port,
+            place: Place::Port(port),
             relay,
             name: None,
             term: LIMIT.term(None).unwrap(),
@@ -475,6 +504,44 @@ mod tests {
         assert_eq!(ledger.bridges().count(), 2);
     }
 
+    fn folder(node: &str, path: &str, relay: SocketAddr) -> Ask {
+        Ask {
+            place: Place::Files(path.to_owned().try_into().unwrap()),
+            ..ask(node, 0, relay)
+        }
+    }
+
+    #[test]
+    fn a_folder_opened_again_has_the_same_name_and_another_one_has_its_own() {
+        let mut ledger = Ledger::default();
+        let site = |last| folder("laptop", "/srv/site", relay(2, last));
+        assert_eq!(open(&mut ledger, site(1), "one", at(0)).name, name("one"));
+        assert_eq!(open(&mut ledger, site(2), "two", at(1)).name, name("one"));
+        let docs = folder("laptop", "/srv/docs", relay(2, 3));
+        assert_eq!(open(&mut ledger, docs, "two", at(2)).name, name("two"));
+        let taken = named("one", ask("laptop", 3000, relay(2, 4)));
+        let taken = ledger.open(taken, name("three"), None, at(3)).unwrap_err();
+        assert!(taken.to_string().contains("/srv/site of laptop"), "{taken}");
+    }
+
+    #[test]
+    fn a_ledger_written_before_files_reads_as_ports() {
+        let mut ledger = Ledger::default();
+        open(&mut ledger, ask("laptop", 3000, relay(2, 1)), "one", at(0));
+        let json = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(json["bridges"][0]["port"], 3000);
+        for place in ["port", "relay"] {
+            let mut json = json.clone();
+            let bridge = json["bridges"][0].as_object_mut().unwrap();
+            bridge.remove("port");
+            bridge.insert(place.to_owned(), 3001.into());
+            assert_eq!(
+                serde_json::from_value::<Ledger>(json).is_ok(),
+                place == "port"
+            );
+        }
+    }
+
     #[test]
     fn a_name_that_leads_elsewhere_is_refused() {
         let mut ledger = Ledger::default();
@@ -493,7 +560,7 @@ mod tests {
                 Refused::Taken {
                     name: name("plantao"),
                     node: "laptop".to_owned(),
-                    port: 3000
+                    place: Place::Port(3000)
                 }
             );
             assert_eq!(ledger, before);
@@ -722,6 +789,8 @@ mod tests {
         };
         open(&mut ledger, protected, "one", at(0));
         open(&mut ledger, ask("laptop", 3001, relay(2, 1)), "two", at(0));
+        let site = folder("laptop", "/srv/site", relay(2, 2));
+        open(&mut ledger, site, "three", at(0));
         let json = serde_json::to_string(&ledger).unwrap();
         assert_eq!(serde_json::from_str::<Ledger>(&json).unwrap(), ledger);
     }
