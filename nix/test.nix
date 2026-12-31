@@ -114,7 +114,10 @@ in
 
       networking.interfaces.eth1.ipv4.addresses = pkgs.lib.mkForce [ (on laptop) ];
       networking.hosts.${gate} = [ "docs.${tailnetZone}" ];
-      environment.systemPackages = [ pkgs.curl ];
+      environment.systemPackages = [
+        pkgs.curl
+        pkgs.python3
+      ];
       services.tailscale.interfaceName = "eth1";
 
       programs.bifrost = {
@@ -204,6 +207,15 @@ in
         laptop.succeed("bifrost open /root/site --name docs")
         assert "nobody serves this" in visitor.succeed("curl -ksf https://docs.${zone}/")
         laptop.succeed("bifrost close docs")
+
+    with subtest("a service of bifrost's own comes back when it dies and goes with its bridge"):
+        laptop.succeed("bifrost open 4318 --name docs -- python3 -m http.server --directory /root/site 4318")
+        assert "nobody serves this" in visitor.succeed("curl -ksf https://docs.${zone}/")
+        laptop.succeed("pkill -KILL -f '[h]ttp.server --directory /root/site'")
+        visitor.wait_until_succeeds("curl -ksf https://docs.${zone}/", timeout=timedelta(seconds=30))
+        laptop.succeed("bifrost close docs")
+        laptop.fail("pgrep -f '[h]ttp.server --directory /root/site'")
+        laptop.fail("pgrep -f '[b]ifrost watcher'")
 
     with subtest("a lease runs out by itself"):
         laptop.succeed("bifrost open 4317 --name plantao --for 3s")
