@@ -20,11 +20,10 @@ use crate::door;
 use crate::files::Files;
 use crate::ledger::{HostHeader, Limit, NEVER, Place};
 use crate::name::{Name, Zone, Zones};
-use crate::program::{self, plain};
+use crate::program::{self, Program, Slot, plain};
 use crate::range::Range;
-use crate::relay::{self, Ended, Order};
+use crate::relay::{self, Ended, Opening, Order, Runs};
 use crate::server::{self, Options};
-use crate::service;
 use crate::span;
 use crate::whois::{self, Allow, Gate};
 
@@ -75,8 +74,9 @@ enum Command {
     Serve(Serve),
     /// Print shell completions
     Completions { shell: Shell },
+    /// Its order comes on stdin. The keeper is there for whoever reads a list of processes.
     #[command(name = relay::COMMAND, hide = true)]
-    Relay { order: String },
+    Relay { keeper: String },
     #[command(name = program::WATCHER, hide = true)]
     Watcher { grace: u64 },
 }
@@ -114,6 +114,10 @@ struct Open {
     /// The Host a service gets: the bridge's, localhost, or whichever of the two it answers to
     #[arg(long, value_enum, default_value_t = HostChoice::Auto)]
     host_header: HostChoice,
+    /// The command that runs the service, after --. It is started again when it ends, and stopped
+    /// with all it started when the bridge closes
+    #[arg(last = true, value_name = "COMMAND")]
+    command: Vec<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -189,7 +193,7 @@ pub fn main() -> ExitCode {
             clap_complete::generate(shell, &mut Cli::command(), "bifrost", &mut io::stdout());
             Ok(())
         }
-        Command::Relay { order } => relay::run(&order),
+        Command::Relay { keeper: _ } => relay::run(),
         Command::Watcher { grace } => program::watch(Duration::from_millis(grace)),
     };
     match done {
@@ -222,39 +226,37 @@ fn place(text: &str) -> Result<Place, String> {
     }
 }
 
-/// Checks that the service on `port` is there, and finds out which `Host` it gets.
-fn service_host(port: u16, choice: HostChoice) -> Result<HostHeader, String> {
-    let service = service::find(port).ok_or_else(|| {
-        format!(
-            "nothing answers on port {port} of this machine. start the service, then open it again"
-        )
-    })?;
-    Ok(match choice {
-        HostChoice::Public => HostHeader::Public,
-        HostChoice::Local => HostHeader::Local,
-        HostChoice::Auto => {
-            let host = service::host_header(service);
-            if host == HostHeader::Local {
-                say("the service only answers to localhost, so that's the Host it gets");
-            }
-            host
-        }
-    })
+/// What runs the service on `place`, if there are `words` for it.
+fn program(words: Vec<String>, place: &Place) -> Result<Option<Program>, String> {
+    if words.is_empty() {
+        return Ok(None);
+    }
+    if let Place::Files(files) = place {
+        return Err(format!(
+            "bifrost serves {files} by itself. leave out the command, or name the port that it \
+             listens on"
+        ));
+    }
+    let directory = std::env::current_dir()
+        .map_err(|error| format!("cannot tell which folder this is: {error}"))?;
+    Ok(Some(Program { words, directory }))
 }
 
 fn open(asked: Open) -> Result<(), String> {
     let place = place(&asked.place)?;
-    let host = match &place {
-        Place::Port(port) => service_host(*port, asked.host_header)?,
-        Place::Files(files) => {
-            if !files.has_front_page() {
-                say(
-                    "the folder has no index.html, so the address itself answers 404. its files \
-                     answer at their own paths",
-                );
-            }
-            HostHeader::Public
-        }
+    let program = program(asked.command, &place)?;
+    if let Place::Files(files) = &place
+        && !files.has_front_page()
+    {
+        say(
+            "the folder has no index.html, so the address itself answers 404. its files answer at \
+             their own paths",
+        );
+    }
+    let host = match asked.host_header {
+        HostChoice::Auto => None,
+        HostChoice::Public => Some(HostHeader::Public),
+        HostChoice::Local => Some(HostHeader::Local),
     };
     let config = Config::find()?;
     let only = api::Only {
@@ -271,21 +273,27 @@ fn open(asked: Open) -> Result<(), String> {
         password: asked.password,
         host,
         only: (only != api::Only::default()).then_some(only),
+        program,
     };
     let client = Client::new(config.keeper);
     match asked.wait {
         true => wait(order, &client),
         false => {
-            announce(&relay::detach(&order)?, &client);
+            announce(&relay::detach(&order)?, order.host.is_some(), &client);
             Ok(())
         }
     }
 }
 
-/// Prints the address on stdout, and all there is to know about it on stderr.
-fn announce(opened: &api::Opened, client: &Client) {
+/// Prints the address on stdout, and all there is to know about it on stderr. `chosen` says that
+/// somebody chose the `Host`.
+fn announce(opening: &Opening, chosen: bool, client: &Client) {
+    let opened = &opening.opened;
     let bridge = &opened.bridge;
     print(&bridge.url);
+    if opening.host == HostHeader::Local && !chosen {
+        say("the service only answers to localhost, so that's the Host it gets");
+    }
     match &opened.password {
         Some(password) => {
             say(&format!("password {password}, shown only now"));
@@ -313,6 +321,14 @@ fn announce(opened: &api::Opened, client: &Client) {
         true => format!("open until {close}."),
         false => format!("open until {}. {close}.", clock(bridge.until)),
     });
+    match &opening.service {
+        Runs::Itself => {}
+        Runs::Here(log) => say(&format!(
+            "the service runs until then, and is started again if it ends. its output is in {}",
+            log.display()
+        )),
+        Runs::Already => say("bifrost already runs the service, and leaves it as it is"),
+    }
 }
 
 /// `at` in local time, like `mon 28 dec, 23:40`.
@@ -326,35 +342,39 @@ fn clock(at: Timestamp) -> String {
 
 /// Holds the bridge in this process until it ends or the terminal does.
 fn wait(order: Order, client: &Client) -> Result<(), String> {
+    relay::keep_from_children();
+    let chosen = order.host.is_some();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| format!("the relay cannot run: {error}"))?;
     let held = runtime.block_on(async {
-        // taken from here on, so that a signal while the bridge opens closes it after
         let on = |kind| signal(kind).map_err(|error| format!("cannot take signals: {error}"));
         let mut interrupt = on(SignalKind::interrupt())?;
         let mut terminate = on(SignalKind::terminate())?;
         let mut hangup = on(SignalKind::hangup())?;
-        let (opened, relay) = relay::open(order).await?;
-        announce(&opened, client);
-        let name = opened.bridge.name;
-        let ended = async {
-            match relay {
-                Some(relay) => relay.hold().await,
-                None => relay::watch(client, &name).await,
+        let stopped = async {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+                _ = hangup.recv() => {}
             }
         };
-        let ended = tokio::select! {
-            ended = ended => Some(ended),
-            _ = interrupt.recv() => None,
-            _ = terminate.recv() => None,
-            _ = hangup.recv() => None,
+        tokio::pin!(stopped);
+        let prepared = tokio::select! {
+            prepared = relay::prepare(order) => prepared?,
+            () = &mut stopped => return Ok(None),
         };
-        Ok::<_, String>((name, ended))
+        // a signal while the bridge opens closes it after
+        let (opening, relay) = prepared.open().await?;
+        announce(&opening, chosen, client);
+        let ended = relay.hold(stopped).await;
+        Ok::<_, String>(Some((opening.opened.bridge.name, ended)))
     });
     runtime.shutdown_background();
-    let (name, ended) = held?;
+    let Some((name, ended)) = held? else {
+        return Ok(());
+    };
     match ended {
         Some(Ended::Closed) => say(&format!("{name} was closed")),
         Some(Ended::Over) => say(&format!("the time of {name} is over")),
@@ -455,11 +475,28 @@ fn extend(name: &Name, seconds: Option<u64>) -> Result<(), String> {
 
 fn close(names: &[Name]) -> Result<(), String> {
     let client = client()?;
+    let mut open = client.bridges().map_err(said)?;
     let mut failures = Vec::new();
     for name in names {
-        match client.close(name) {
-            Ok(()) => say(&format!("closed {name}")),
-            Err(failure) => failures.push(failure.to_string()),
+        if let Err(failure) = client.close(name) {
+            failures.push(failure.to_string());
+            continue;
+        }
+        let at = open.bridges.iter().position(|bridge| bridge.name == *name);
+        let closed = at.map(|at| open.bridges.swap_remove(at));
+        // the port is free for the next one once this says so
+        let port = closed
+            .filter(|bridge| bridge.node == open.node)
+            .filter(|bridge| open.leads_to(&bridge.place).next().is_none())
+            .and_then(|bridge| match bridge.place {
+                Place::Port(port) => Some(port),
+                Place::Files(_) => None,
+            });
+        match port.is_none_or(Slot::becomes_free) {
+            true => say(&format!("closed {name}")),
+            false => failures.push(format!(
+                "{name} is closed, and the service that bifrost ran for it still stops"
+            )),
         }
     }
     match failures.is_empty() {

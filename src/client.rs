@@ -11,6 +11,7 @@ use ureq::http::{Response, StatusCode};
 use ureq::{Agent, Body};
 
 use crate::api;
+use crate::ledger::Place;
 use crate::name::Name;
 
 /// How long the keeper's machine may take to accept a connection. A tailnet path that has to be
@@ -93,6 +94,17 @@ impl Client {
             Err(Failure::Refused { status, .. }) if status == StatusCode::GONE => Ok(None),
             Err(failure) => Err(failure),
         }
+    }
+
+    /// Until when a bridge of the caller leads to `place`, or nothing when none does. With a `name`,
+    /// it is about that bridge alone.
+    pub fn until(&self, place: &Place, name: Option<&Name>) -> Result<Option<Timestamp>, Failure> {
+        Ok(self
+            .bridges()?
+            .leads_to(place)
+            .filter(|bridge| name.is_none_or(|name| *name == bridge.name))
+            .map(|bridge| bridge.until)
+            .max())
     }
 
     pub fn extend(&self, name: &Name, seconds: Option<u64>) -> Result<api::Bridge, Failure> {
